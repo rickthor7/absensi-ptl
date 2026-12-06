@@ -25,7 +25,7 @@ import {
   SEED_FINANCIAL_TRANSACTIONS,
 } from './constants';
 import { validateAttendanceLocation } from './geo';
-import { getWibDateStr, isActivityScheduledOnDate, isTahfidzActivity } from './schedule';
+import { getIsoDayOfWeek, getWibDateStr, isActivityScheduledOnDate, isTahfidzActivity } from './schedule';
 import { triggerPushNotification } from './push';
 import {
   setSessionCookie,
@@ -362,9 +362,11 @@ const INDO_MONTH_NAMES = [
 ];
 
 // Gabungkan Madin (act-4) dan Ngaji Kitab Kuning (act-8) menjadi 1 kegiatan saja: "Ngaji Kitab" (act-4)
+// Sekaligus atur jam otomatis mengikuti hari ini di WIB (Sabtu: 04:00-05:30, Hari biasa: 16:30-17:30)
 function consolidateActivities(list: Activity[]): Activity[] {
   const result: Activity[] = [];
   let hasNgajiKitab = false;
+  const isSaturdayWib = getIsoDayOfWeek(new Date()) === 6;
 
   for (const act of list) {
     const isMadin =
@@ -387,6 +389,8 @@ function consolidateActivities(list: Activity[]): Activity[] {
           code: 'KITAB_KUNING',
           is_active: true,
           active_days: [1, 2, 3, 4, 5, 6, 7],
+          start_time: isSaturdayWib ? '04:00' : '16:30',
+          end_time: isSaturdayWib ? '05:30' : '17:30',
         });
       }
       // Abaikan duplikat (act-8 / Madin kedua)
@@ -396,7 +400,7 @@ function consolidateActivities(list: Activity[]): Activity[] {
     result.push(act);
   }
 
-  return result;
+  return result.sort((a, b) => (a.start_time || '').localeCompare(b.start_time || ''));
 }
 
 export function StoreProvider({ children }: { children: React.ReactNode }) {
