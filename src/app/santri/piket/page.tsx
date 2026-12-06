@@ -109,7 +109,7 @@ export default function SantriPiketPage() {
       </div>
 
       {/* Pengingat Tugas Piket Santri yang Sedang Login (jika ada hari ini) */}
-      <PiketReminderCard />
+      <PiketReminderCard variant="inline" />
 
       {/* Selector Hari Senin–Jumat */}
       <div className="flex items-center gap-2 overflow-x-auto pb-1">

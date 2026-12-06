@@ -7,6 +7,7 @@ import { useStore } from '@/lib/store';
 import Navbar from './Navbar';
 import MobileNav from './MobileNav';
 import AccountSecurityModal from './AccountSecurityModal';
+import PiketReminderCard from '@/components/piket/PiketReminderCard';
 import {
   Compass,
   CheckCircle2,
@@ -596,6 +597,9 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         </div>
       )}
+
+      {/* Floating Popup Pengingat Piket di Atas Layar (hanya muncul jika santri punya piket yg belum dikonfirmasi) */}
+      {!isMusyrif && pathname !== '/santri/piket' && <PiketReminderCard variant="popup" />}
 
       {/* Account Security Modal */}
       {showSecurityModal && (
