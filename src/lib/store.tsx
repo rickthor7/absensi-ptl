@@ -383,40 +383,86 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     const supabase = getSupabase();
     if (!supabase) return;
 
-    try {
-      const timeout = 4000;
-      const timeoutPromise = new Promise<{ data: null; error: { message: string } }>((resolve) =>
-        setTimeout(() => resolve({ data: null, error: { message: 'timeout' } }), timeout)
-      );
+    // Helper: Timeout terpisah per query agar tidak saling memakan waktu
+    const withTimeout = <T,>(
+      promise: PromiseLike<T>,
+      ms = 15000
+    ): Promise<T | { data: null; error: { message: string } }> =>
+      Promise.race([
+        Promise.resolve(promise),
+        new Promise<{ data: null; error: { message: string } }>((resolve) =>
+          setTimeout(() => resolve({ data: null, error: { message: 'timeout' } }), ms)
+        ),
+      ]);
 
+    // Helper: Fetch seluruh baris dengan pagination per 1000 baris (melewati batas default Supabase)
+    const fetchAllPaginated = async (
+      table: string,
+      orderCol: string,
+      ascending = false,
+      maxPages = 20
+    ): Promise<{ data: any[] | null; error: any }> => {
+      const PAGE_SIZE = 1000;
+      const allRows: any[] = [];
+
+      for (let page = 0; page < maxPages; page++) {
+        const from = page * PAGE_SIZE;
+        const to = from + PAGE_SIZE - 1;
+        const res = (await withTimeout(
+          supabase
+            .from(table)
+            .select('*')
+            .order(orderCol, { ascending })
+            .range(from, to),
+          15000
+        )) as any;
+
+        if (res.error) {
+          return allRows.length > 0 ? { data: allRows, error: null } : { data: null, error: res.error };
+        }
+        const batch = res.data || [];
+        allRows.push(...batch);
+        if (batch.length < PAGE_SIZE) {
+          break;
+        }
+      }
+
+      return { data: allRows, error: null };
+    };
+
+    try {
       // 1. Fetch Activities
-      const actPromise = supabase.from('activities').select('*').order('start_time', { ascending: true });
-      const { data: actData, error: actErr } = (await Promise.race([actPromise, timeoutPromise])) as any;
+      const { data: actData, error: actErr } = (await withTimeout(
+        supabase.from('activities').select('*').order('start_time', { ascending: true }),
+        10000
+      )) as any;
 
       if (!actErr && actData && actData.length > 0) {
         setActivities(actData as Activity[]);
       }
 
       // 2. Fetch Profiles
-      const profPromise = supabase.from('profiles').select('*').order('full_name', { ascending: true });
-      const { data: profData, error: profErr } = (await Promise.race([profPromise, timeoutPromise])) as any;
+      const { data: profData, error: profErr } = (await withTimeout(
+        supabase.from('profiles').select('*').order('full_name', { ascending: true }),
+        10000
+      )) as any;
 
       if (!profErr && profData && profData.length > 0) {
         setProfiles(profData as Profile[]);
       }
 
-      // 3. Fetch Attendance Records (Real records from database)
-      const recPromise = supabase
-        .from('attendance_records')
-        .select('*')
-        .order('submitted_at', { ascending: false })
-        .limit(200);
-      const { data: recData, error: recErr } = (await Promise.race([recPromise, timeoutPromise])) as any;
+      const availableProfiles = (profData && profData.length > 0 ? profData : []) as Profile[];
+      const availableActs = (actData && actData.length > 0 ? actData : SEED_ACTIVITIES) as Activity[];
+
+      // 3. Fetch Attendance Records (Ambil SEMUA data dengan pagination agar riwayat tidak terpotong)
+      const { data: recData, error: recErr } = await fetchAllPaginated(
+        'attendance_records',
+        'submitted_at',
+        false,
+        20
+      );
 
       if (!recErr && recData) {
-        const availableProfiles = (profData && profData.length > 0 ? profData : []) as Profile[];
-        const availableActs = (actData && actData.length > 0 ? actData : []) as Activity[];
-
         const mappedRecords: AttendanceRecord[] = (recData as any[]).map((r) => {
           const student = availableProfiles.find((p) => p.id === r.student_id);
           let act = availableActs.find((a) => a.id === r.activity_id);
@@ -470,61 +516,57 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       }
 
       // 4. Fetch Audit Logs
-      const audPromise = supabase
-        .from('audit_logs')
-        .select('*')
-        .order('created_at', { ascending: false })
-        .limit(100);
-      const { data: audData, error: audErr } = (await Promise.race([audPromise, timeoutPromise])) as any;
+      const { data: audData, error: audErr } = (await withTimeout(
+        supabase.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(200),
+        10000
+      )) as any;
 
       if (!audErr && audData) {
         setAuditLogs(audData as AuditLog[]);
       }
 
       // 5. Fetch SPP Settings
-      const sppSetPromise = supabase
-        .from('spp_settings')
-        .select('*')
-        .eq('id', 'default')
-        .maybeSingle();
-      const { data: sppSetData, error: sppSetErr } = (await Promise.race([sppSetPromise, timeoutPromise])) as any;
+      const { data: sppSetData, error: sppSetErr } = (await withTimeout(
+        supabase.from('spp_settings').select('*').eq('id', 'default').maybeSingle(),
+        10000
+      )) as any;
       if (!sppSetErr && sppSetData) {
         setSppSettings(sppSetData as SppSettings);
       }
 
-      // 6. Fetch SPP Payments
-      const sppPayPromise = supabase
-        .from('spp_payments')
-        .select('*')
-        .order('created_at', { ascending: false })
-        .limit(200);
-      const { data: sppPayData, error: sppPayErr } = (await Promise.race([sppPayPromise, timeoutPromise])) as any;
+      // 6. Fetch SPP Payments (Paginated)
+      const { data: sppPayData, error: sppPayErr } = await fetchAllPaginated(
+        'spp_payments',
+        'created_at',
+        false,
+        10
+      );
       if (!sppPayErr && sppPayData) {
         setSppPayments(sppPayData as SppPayment[]);
       }
 
-      // 7. Fetch Financial Transactions
-      const finPromise = supabase
-        .from('financial_transactions')
-        .select('*')
-        .order('transaction_date', { ascending: false })
-        .limit(300);
-      const { data: finData, error: finErr } = (await Promise.race([finPromise, timeoutPromise])) as any;
+      // 7. Fetch Financial Transactions (Paginated)
+      const { data: finData, error: finErr } = await fetchAllPaginated(
+        'financial_transactions',
+        'transaction_date',
+        false,
+        10
+      );
       if (!finErr && finData) {
         setFinancialTransactions(finData as FinancialTransaction[]);
       }
 
-      // 8. Fetch Attendance Sessions (Dynamic Musyrif Sessions)
-      const sessPromise = supabase
-        .from('attendance_sessions')
-        .select('*')
-        .order('opens_at', { ascending: false })
-        .limit(100);
-      const { data: sessData, error: sessErr } = (await Promise.race([sessPromise, timeoutPromise])) as any;
+      // 8. Fetch Attendance Sessions (Ambil SEMUA sesi dengan pagination agar rekap bulanan akurat)
+      const { data: sessData, error: sessErr } = await fetchAllPaginated(
+        'attendance_sessions',
+        'opens_at',
+        false,
+        10
+      );
       if (!sessErr && sessData) {
         // Enforce activity_name, activity_code, duration_minutes from activities
         const hydrated = (sessData as any[]).map((s) => {
-          const act = activities.find((a) => a.id === s.activity_id);
+          const act = availableActs.find((a) => a.id === s.activity_id);
           const opens = new Date(s.opens_at).getTime();
           const closes = new Date(s.closes_at).getTime();
           const dur = Math.round((closes - opens) / 60000) || 60;
@@ -771,25 +813,40 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     };
   }, [syncSupabaseData]);
 
-  // Save changes to localStorage for offline fallback
+  // Save changes to localStorage for offline fallback (aman terhadap kuota 5MB browser)
   useEffect(() => {
     if (!isLoaded) return;
+    const compactRecords = attendanceRecords.map((r) =>
+      r.photo_path && r.photo_path.startsWith('data:image/') && r.photo_path.length > 2000
+        ? { ...r, photo_path: '' }
+        : r
+    );
+    const payload = {
+      profiles,
+      activities,
+      attendanceRecords: compactRecords,
+      attendanceSessions,
+      auditLogs: auditLogs.slice(0, 100),
+      sppSettings,
+      sppPayments,
+      financialTransactions,
+    };
     try {
-      localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify({
-          profiles,
-          activities,
-          attendanceRecords,
-          attendanceSessions,
-          auditLogs,
-          sppSettings,
-          sppPayments,
-          financialTransactions,
-        })
-      );
-    } catch (e) {
-      console.error('Failed to save to localStorage', e);
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // Fallback jika kuota localStorage penuh: simpan 500 record terbaru saja untuk cache offline
+      try {
+        localStorage.setItem(
+          STORAGE_KEY,
+          JSON.stringify({
+            ...payload,
+            attendanceRecords: compactRecords.slice(0, 500),
+            auditLogs: [],
+          })
+        );
+      } catch (e) {
+        console.warn('localStorage quota exceeded, skipping offline cache:', e);
+      }
     }
   }, [
     profiles,
@@ -1317,6 +1374,28 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       })
     );
 
+    // Ambil daftar student_id yang SUDAH absen dari Supabase terlebih dahulu agar tidak salah tandai Alpa
+    const supabase = getSupabase();
+    const remoteRecordedStudentIds = new Set<string>();
+    if (supabase && isSupabaseConnected && targetSession) {
+      try {
+        const sessionDate = targetSession.operational_date?.substring(0, 10);
+        const { data: existingRemote } = await supabase
+          .from('attendance_records')
+          .select('student_id')
+          .eq('activity_id', targetSession.activity_id)
+          .eq('operational_date', sessionDate || '');
+
+        if (existingRemote) {
+          existingRemote.forEach((row: { student_id?: string }) => {
+            if (row.student_id) remoteRecordedStudentIds.add(row.student_id);
+          });
+        }
+      } catch (err) {
+        console.warn('Gagal memeriksa absen terbaru di Supabase sebelum tutup sesi:', err);
+      }
+    }
+
     // Otomatis tandai santri aktif yang belum absen sebagai ALPA
     const autoAlpaRecords: AttendanceRecord[] = [];
     if (targetSession) {
@@ -1324,6 +1403,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       const sessionDate = targetSession.operational_date?.substring(0, 10);
 
       activeSantri.forEach((santri) => {
+        if (remoteRecordedStudentIds.has(santri.id)) return;
+
         const hasRecord = attendanceRecords.some(
           (r) =>
             r.student_id === santri.id &&
@@ -1388,7 +1469,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setAuditLogs((prev) => [auditEntry, ...prev]);
 
     // Sinkronkan ke Supabase jika terhubung
-    const supabase = getSupabase();
     if (supabase && isSupabaseConnected) {
       try {
         await supabase
