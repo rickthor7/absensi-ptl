@@ -212,7 +212,9 @@ function MusyrifKegiatanContent() {
                       <div>
                         <span className="text-[10px] text-stone-500 dark:text-stone-400 block">Jendela Absensi</span>
                         <span className="font-bold text-stone-900 dark:text-stone-100">
-                          {act.start_time} - {act.end_time} WIB
+                          {act.id === 'act-4' || act.code === 'KITAB_KUNING'
+                            ? '16:30–17:30 · Sab 04:00–05:30 WIB'
+                            : `${act.start_time} - ${act.end_time} WIB`}
                         </span>
                         {act.crosses_midnight && (
                           <span className="block text-[10px] text-amber-600 dark:text-amber-400 font-medium">

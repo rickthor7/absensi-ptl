@@ -426,11 +426,23 @@ export function isActivityScheduledOnDate(
 }
 
 /**
- * Returns activities that are scheduled and active on a specific date (matching ISO day of week 1=Senin..7=Ahad).
- * Evaluated strictly in Asia/Jakarta (WIB) time.
- * Pastikan HANYA mengembalikan kegiatan yang aktif di hari tersebut.
- * Tidak ada fallback ke semua kegiatan agar kegiatan hari khusus (misal: Ngaji Kitab Kuning hari Sabtu)
- * tidak bocor ke hari lain.
+ * Mengecek apakah kegiatan adalah Ngaji Kitab (punya jam khusus hari Sabtu: 04:00-05:30, hari biasa: 16:30-17:30)
+ */
+export function isNgajiKitabActivity(activity?: { id?: string; code?: string; name?: string } | null): boolean {
+  if (!activity) return false;
+  const code = (activity.code || '').toUpperCase();
+  const name = (activity.name || '').toLowerCase();
+  return (
+    activity.id === 'act-4' ||
+    code === 'KITAB_KUNING' ||
+    code === 'MADIN' ||
+    name.includes('ngaji kitab')
+  );
+}
+
+/**
+ * Mengembalikan kegiatan yang terjadwal pada tanggal tertentu (ISO day 1=Senin..7=Ahad).
+ * Khusus Ngaji Kitab: otomatis menyesuaikan jam (Sabtu 04:00-05:30, hari lain 16:30-17:30).
  */
 export function getActivitiesForDate(
   activities: Activity[],
@@ -441,9 +453,18 @@ export function getActivitiesForDate(
   if (isNaN(d.getTime())) return [];
 
   const isoDay = getIsoDayOfWeek(d);
-  return activities.filter((act) => {
-    if (!act.is_active) return false;
-    if (!Array.isArray(act.active_days) || act.active_days.length === 0) return false;
-    return act.active_days.map(Number).includes(Number(isoDay));
-  });
+  return activities
+    .filter((act) => {
+      if (!act.is_active) return false;
+      if (!Array.isArray(act.active_days) || act.active_days.length === 0) return false;
+      return act.active_days.map(Number).includes(Number(isoDay));
+    })
+    .map((act) => {
+      if (isNgajiKitabActivity(act)) {
+        return isoDay === 6
+          ? { ...act, start_time: '04:00', end_time: '05:30' }
+          : { ...act, start_time: '16:30', end_time: '17:30' };
+      }
+      return act;
+    });
 }
