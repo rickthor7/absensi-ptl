@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { useStore } from '@/lib/store';
 import { StudentMonthlyScore, isActivitySessionActive, isActivitySessionOpen } from '@/lib/scoring';
 import { Activity, Profile } from '@/types';
@@ -122,32 +122,37 @@ export default function RaportSantriModal({
     return santriProfiles.findIndex((s) => s.id === currentStudent?.id);
   }, [santriProfiles, currentStudent]);
 
-  // Zoom level dokumen (40% - 150%). Otomatis fit lebar layar di HP saat pertama dibuka
+  // Zoom level dokumen (30% - 150%). Otomatis hitung rasio pas 100% lebar layar aktual (termasuk HP 360px-430px)
+  const DOC_WIDTH = 820;
+  const canvasRef = useRef<HTMLDivElement | null>(null);
+  const [fitZoomPercent, setFitZoomPercent] = useState<number>(100);
   const [zoomPercent, setZoomPercent] = useState<number>(100);
-  useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const vw = window.innerWidth;
-      if (vw < 480) {
-        setZoomPercent(50);
-      } else if (vw < 768) {
-        setZoomPercent(70);
-      } else {
-        setZoomPercent(100);
-      }
-    }
+
+  const computeFitZoom = useCallback(() => {
+    if (typeof window === 'undefined') return 100;
+    const availW = canvasRef.current?.clientWidth || window.innerWidth;
+    const padding = availW < 640 ? 16 : 48;
+    const ratio = Math.floor(((availW - padding) / DOC_WIDTH) * 100);
+    return Math.max(30, Math.min(100, ratio));
   }, []);
 
-  const handleZoomOut = () => setZoomPercent((z) => Math.max(40, z - 10));
+  useEffect(() => {
+    const applyFit = () => {
+      const nextFit = computeFitZoom();
+      setFitZoomPercent(nextFit);
+      setZoomPercent(nextFit);
+    };
+    applyFit();
+    window.addEventListener('resize', applyFit);
+    return () => window.removeEventListener('resize', applyFit);
+  }, [computeFitZoom]);
+
+  const handleZoomOut = () => setZoomPercent((z) => Math.max(30, z - 10));
   const handleZoomIn = () => setZoomPercent((z) => Math.min(150, z + 10));
   const handleZoomFit = () => {
-    if (typeof window !== 'undefined') {
-      const vw = window.innerWidth;
-      if (vw < 480) setZoomPercent(50);
-      else if (vw < 768) setZoomPercent(70);
-      else setZoomPercent(100);
-    } else {
-      setZoomPercent(100);
-    }
+    const nextFit = computeFitZoom();
+    setFitZoomPercent(nextFit);
+    setZoomPercent(nextFit);
   };
 
   // Activity columns definition matching exactly the spreadsheet
@@ -547,7 +552,7 @@ export default function RaportSantriModal({
                 <button
                   type="button"
                   onClick={handleZoomOut}
-                  disabled={zoomPercent <= 40}
+                  disabled={zoomPercent <= 30}
                   title="Perkecil (Zoom Out)"
                   className="p-1 rounded-lg hover:bg-white/15 disabled:opacity-30 text-white transition cursor-pointer"
                 >
@@ -556,7 +561,7 @@ export default function RaportSantriModal({
                 <button
                   type="button"
                   onClick={handleZoomFit}
-                  title="Reset ke ukuran layar"
+                  title={`Reset pas layar (${fitZoomPercent}%)`}
                   className="px-1.5 py-0.5 rounded-md hover:bg-white/15 text-[11px] font-mono font-bold text-[#E8C36E] min-w-[42px] text-center cursor-pointer"
                 >
                   {zoomPercent}%
@@ -595,11 +600,14 @@ export default function RaportSantriModal({
         </div>
       </div>
 
-      {/* ══ FULL-PAGE DOCUMENT CANVAS (ZOOMABLE & SCROLLABLE 2 ARAH) ══ */}
-      <div className="flex-1 overflow-auto p-3 sm:p-6 print:p-0 print:overflow-visible">
+      {/* ══ FULL-PAGE DOCUMENT CANVAS (PAS PENUH 100% LEBAR LAYAR & ZOOMABLE) ══ */}
+      <div
+        ref={canvasRef}
+        className="flex-1 overflow-auto p-2 sm:p-6 print:p-0 print:overflow-visible"
+      >
         <div
-          className="mx-auto w-[840px] bg-white text-stone-900 rounded-xl shadow-xl border border-stone-300 p-6 sm:p-8 space-y-5 print:w-full print:shadow-none print:border-none print:rounded-none print:p-0"
-          style={{ zoom: zoomPercent / 100 }}
+          className="mx-auto bg-white text-stone-900 rounded-xl shadow-xl border border-stone-300 p-5 sm:p-8 space-y-5 print:w-full print:shadow-none print:border-none print:rounded-none print:p-0"
+          style={{ width: `${DOC_WIDTH}px`, zoom: zoomPercent / 100 }}
         >
 
           {/* ══ 1. TITLE BANNER ══ */}
