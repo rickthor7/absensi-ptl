@@ -36,6 +36,7 @@ import { STATUS_META } from '@/lib/constants';
 import { calculateStudentAttendanceSummary } from '@/lib/scoring';
 import RaportSantriModal from '@/components/reports/RaportSantriModal';
 import PushNotificationBanner from '@/components/notifications/PushNotificationBanner';
+import PiketReminderCard from '@/components/piket/PiketReminderCard';
 
 /* ─── Greeting Helper ─── */
 function getGreeting(date: Date): string {
@@ -534,6 +535,9 @@ export default function SantriDashboardPage() {
         </div>
 
       </div>
+
+      {/* ── PENGINGAT PIKET AKTIF (TAMPIL TERUS SAMPAI DIKONFIRMASI SELESAI) ── */}
+      <PiketReminderCard />
 
       {/* ── PUSH NOTIFICATION ACTIVATION BANNER ── */}
       <PushNotificationBanner />

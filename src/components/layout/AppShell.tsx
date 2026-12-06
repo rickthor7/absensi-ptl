@@ -33,6 +33,7 @@ import {
   AlertCircle,
   ExternalLink,
   Lock,
+  ClipboardCheck,
   BookOpen,
   CheckSquare,
   Edit3,
@@ -133,6 +134,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const santriNavItems: ShellNavItem[] = [
     { href: '/santri', label: 'Beranda', icon: Compass },
     { href: '/santri/absensi', label: 'Absensi', icon: CheckCircle2 },
+    { href: '/santri/piket', label: 'Jadwal Piket', icon: ClipboardCheck },
     { href: '/santri/spp', label: 'SPP', icon: CreditCard },
     { href: '/santri/kalender', label: 'Kalender', icon: Calendar },
     { href: '/santri/riwayat', label: 'Riwayat', icon: History },
