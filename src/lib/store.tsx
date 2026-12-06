@@ -361,6 +361,44 @@ const INDO_MONTH_NAMES = [
   'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember',
 ];
 
+// Gabungkan Madin (act-4) dan Ngaji Kitab Kuning (act-8) menjadi 1 kegiatan saja: "Ngaji Kitab" (act-4)
+function consolidateActivities(list: Activity[]): Activity[] {
+  const result: Activity[] = [];
+  let hasNgajiKitab = false;
+
+  for (const act of list) {
+    const isMadin =
+      act.id === 'act-4' ||
+      act.code?.toUpperCase() === 'MADIN' ||
+      act.name?.toLowerCase().includes('madin') ||
+      act.name?.toLowerCase().includes('diniyah');
+    const isKitab =
+      act.id === 'act-8' ||
+      act.code?.toUpperCase() === 'KITAB_KUNING' ||
+      act.name?.toLowerCase().includes('ngaji kitab');
+
+    if (isMadin || isKitab) {
+      if (!hasNgajiKitab) {
+        hasNgajiKitab = true;
+        result.push({
+          ...act,
+          id: 'act-4',
+          name: 'Ngaji Kitab',
+          code: 'KITAB_KUNING',
+          is_active: true,
+          active_days: [1, 2, 3, 4, 5, 6, 7],
+        });
+      }
+      // Abaikan duplikat (act-8 / Madin kedua)
+      continue;
+    }
+
+    result.push(act);
+  }
+
+  return result;
+}
+
 export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [profiles, setProfiles] = useState<Profile[]>(SEED_PROFILES);
   const [currentUser, setCurrentUserState] = useState<Profile>(GUEST_USER);
@@ -438,8 +476,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         10000
       )) as any;
 
+      const consolidatedActs =
+        !actErr && actData && actData.length > 0
+          ? consolidateActivities(actData as Activity[])
+          : SEED_ACTIVITIES;
+
       if (!actErr && actData && actData.length > 0) {
-        setActivities(actData as Activity[]);
+        setActivities(consolidatedActs);
       }
 
       // 2. Fetch Profiles
@@ -453,7 +496,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       }
 
       const availableProfiles = (profData && profData.length > 0 ? profData : []) as Profile[];
-      const availableActs = (actData && actData.length > 0 ? actData : SEED_ACTIVITIES) as Activity[];
+      const availableActs = consolidatedActs;
 
       // 3. Fetch Attendance Records (Ambil SEMUA data dengan pagination agar riwayat tidak terpotong)
       const { data: recData, error: recErr } = await fetchAllPaginated(
@@ -466,12 +509,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       if (!recErr && recData) {
         const mappedRecords: AttendanceRecord[] = (recData as any[]).map((r) => {
           const student = availableProfiles.find((p) => p.id === r.student_id);
-          let act = availableActs.find((a) => a.id === r.activity_id);
+          // Normalisasi act-8 (Kitab Kuning lama) -> act-4 (Ngaji Kitab gabungan)
+          const normalizedRawActId = r.activity_id === 'act-8' ? 'act-4' : r.activity_id;
+          let act = availableActs.find((a) => a.id === normalizedRawActId);
           if (!act && r.session_id) {
             act = availableActs.find((a) => r.session_id.toLowerCase().includes(a.code.toLowerCase()));
           }
           const actId =
-            r.activity_id ||
+            normalizedRawActId ||
             act?.id ||
             (r.session_id?.includes('setoran_pagi')
               ? 'act-3'
@@ -492,7 +537,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             student_name: r.student_name || student?.full_name || 'Santri',
             student_number: r.student_number || student?.student_number,
             group_name: r.group_name || student?.group_name,
-            activity_name: r.activity_name || act?.name || 'Kegiatan Pondok',
+            activity_name: actId === 'act-4' ? 'Ngaji Kitab' : r.activity_name || act?.name || 'Kegiatan Pondok',
             operational_date: opDate,
           };
         });
@@ -567,9 +612,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       if (!sessErr && sessData) {
         // Enforce activity_name, activity_code, duration_minutes from activities
         const hydrated = (sessData as any[]).map((s) => {
+          const normalizedSessActId = s.activity_id === 'act-8' ? 'act-4' : s.activity_id;
           const act =
-            availableActs.find((a) => a.id === s.activity_id) ||
-            SEED_ACTIVITIES.find((a) => a.id === s.activity_id);
+            availableActs.find((a) => a.id === normalizedSessActId) ||
+            SEED_ACTIVITIES.find((a) => a.id === normalizedSessActId);
           const opens = new Date(s.opens_at).getTime();
           const closes = new Date(s.closes_at).getTime();
           const dur = Math.round((closes - opens) / 60000) || 60;
@@ -577,7 +623,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             s.activity_name && s.activity_name !== 'Kegiatan' ? s.activity_name : '';
           return {
             ...s,
-            activity_name: act?.name || validStoredName || 'Kegiatan Pondok',
+            activity_id: normalizedSessActId,
+            activity_name:
+              normalizedSessActId === 'act-4'
+                ? 'Ngaji Kitab'
+                : act?.name || validStoredName || 'Kegiatan Pondok',
             activity_code: act?.code || s.activity_code || 'KEGIATAN',
             duration_minutes: s.duration_minutes || dur,
           };
@@ -619,18 +669,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         const data = JSON.parse(stored);
         if (data.profiles?.length) setProfiles(data.profiles);
         if (data.activities?.length) {
-          const syncedActs = (data.activities as Activity[]).map((a) => {
-            if (a.id === 'act-8' || a.name.toLowerCase().includes('kitab')) {
-              return { ...a, active_days: [1, 2, 3, 4, 5, 6, 7], is_active: true };
-            }
-            return a;
-          });
-          const hasKitab = syncedActs.some((a) => a.id === 'act-8' || a.name.toLowerCase().includes('kitab'));
-          if (!hasKitab) {
-            const seedKitab = SEED_ACTIVITIES.find((a) => a.id === 'act-8');
-            if (seedKitab) syncedActs.push(seedKitab);
-          }
-          setActivities(syncedActs);
+          setActivities(consolidateActivities(data.activities as Activity[]));
         }
         if (data.attendanceRecords?.length) setAttendanceRecords(data.attendanceRecords);
         if (data.attendanceSessions?.length) setAttendanceSessions(data.attendanceSessions);

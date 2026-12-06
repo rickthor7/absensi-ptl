@@ -47,9 +47,9 @@ export const STATUS_META: Record<
   izin_disetujui: {
     label: 'Izin disetujui',
     bgClass: 'bg-amber-50 dark:bg-amber-950/40',
-    textClass: 'text-amber-700 dark:text-amber-400',
-    borderClass: 'border-amber-200 dark:border-amber-800',
-    dotClass: 'bg-amber-400',
+    textClass: 'text-amber-800 dark:text-amber-400',
+    borderClass: 'border-amber-300 dark:border-amber-800',
+    dotClass: 'bg-amber-600',
   },
   izin_ditolak: {
     label: 'Izin ditolak — lihat catatan musyrif',
@@ -140,10 +140,10 @@ export const SEED_ACTIVITIES: Activity[] = [
   },
   {
     id: 'act-4',
-    name: 'Madrasah Diniyah (Madin)',
-    code: 'MADIN',
+    name: 'Ngaji Kitab',
+    code: 'KITAB_KUNING',
     is_active: true,
-    active_days: [1, 2, 3, 4, 5],
+    active_days: [1, 2, 3, 4, 5, 6, 7],
     start_time: '15:30',
     end_time: '17:00',
     crosses_midnight: false,
@@ -152,7 +152,7 @@ export const SEED_ACTIVITIES: Activity[] = [
     radius_m: 75,
     max_gps_accuracy_m: 100,
     late_after_minutes: 10,
-    description: 'Kajian kitab fikih, nahwu, shorof, dan akhlaq',
+    description: 'Kajian kitab kuning, fikih, nahwu, shorof, dan akhlaq bersama Kyai/Ustadz',
   },
   {
     id: 'act-5',
@@ -201,22 +201,6 @@ export const SEED_ACTIVITIES: Activity[] = [
     max_gps_accuracy_m: 100,
     late_after_minutes: 15,
     description: 'Muroja’ah hafalan mandiri dan sima’an antarsantri',
-  },
-  {
-    id: 'act-8',
-    name: 'Ngaji Kitab Kuning',
-    code: 'KITAB_KUNING',
-    is_active: true,
-    active_days: [1, 2, 3, 4, 5, 6, 7], // Aktif setiap hari (bisa dibuka kapan saja oleh Musyrif)
-    start_time: '08:00',
-    end_time: '10:30',
-    crosses_midnight: false,
-    location_lat: PONDOK_DEFAULT_COORDINATES.latitude,
-    location_lng: PONDOK_DEFAULT_COORDINATES.longitude,
-    radius_m: 75,
-    max_gps_accuracy_m: 100,
-    late_after_minutes: 15,
-    description: 'Bandongan Kitab Ta’limul Muta’allim & kajian kitab bersama Kyai',
   },
 ];
 
