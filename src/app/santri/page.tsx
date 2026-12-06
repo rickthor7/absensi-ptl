@@ -35,6 +35,7 @@ import {
 import { STATUS_META } from '@/lib/constants';
 import { calculateStudentAttendanceSummary } from '@/lib/scoring';
 import RaportSantriModal from '@/components/reports/RaportSantriModal';
+import PushNotificationBanner from '@/components/notifications/PushNotificationBanner';
 
 /* ─── Greeting Helper ─── */
 function getGreeting(date: Date): string {
@@ -533,6 +534,9 @@ export default function SantriDashboardPage() {
         </div>
 
       </div>
+
+      {/* ── PUSH NOTIFICATION ACTIVATION BANNER ── */}
+      <PushNotificationBanner />
 
       {/* ══════════════════════════════════════════════════════════════ */}
       {/* ── ROW 2: 4 QUICK NAVIGATION CARDS ── */}

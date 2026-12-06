@@ -1,0 +1,25 @@
+{
+  "name": "Absensi PTL — PP Nurul Falah",
+  "short_name": "Absensi PTL",
+  "description": "Sistem presensi santri GPS, setoran tahfidz, dan administrasi SPP Pondok Pesantren Nurul Falah Surabaya.",
+  "start_url": "/santri",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#06241B",
+  "theme_color": "#06241B",
+  "icons": [
+    {
+      "src": "/icon.jpg",
+      "sizes": "192x192",
+      "type": "image/jpeg",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg",
+      "purpose": "any maskable"
+    }
+  ]
+}

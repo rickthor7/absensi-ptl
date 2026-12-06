@@ -19,6 +19,12 @@ export const metadata: Metadata = {
   alternates: {
     canonical: 'https://www.absenptl.web.id',
   },
+  manifest: '/manifest.json',
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: 'black-translucent',
+    title: 'Absensi PTL',
+  },
   icons: {
     icon: [
       { url: '/icon.jpg', sizes: '512x512', type: 'image/jpeg' },

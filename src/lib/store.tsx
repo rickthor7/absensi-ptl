@@ -26,6 +26,7 @@ import {
 } from './constants';
 import { validateAttendanceLocation } from './geo';
 import { getWibDateStr, isActivityScheduledOnDate, isTahfidzActivity } from './schedule';
+import { triggerPushNotification } from './push';
 import {
   setSessionCookie,
   getSessionCookie,
@@ -1341,6 +1342,20 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         console.warn('Gagal sync session ke Supabase:', err);
       }
     }
+
+    // Kirim Web Push Notification ke HP seluruh santri (non-blocking)
+    const closesLabel = closesAtDate.toLocaleTimeString('id-ID', {
+      hour: '2-digit',
+      minute: '2-digit',
+      timeZone: 'Asia/Jakarta',
+    });
+    triggerPushNotification({
+      title: `Sesi Absen Dibuka: ${activity.name}`,
+      message: `Durasi ${finalDuration} menit (s/d ${closesLabel} WIB). Ketuk untuk langsung presensi sekarang.`,
+      url: '/santri/absensi?type=hadir',
+      tag: `sess-open-${activity.id}-${todayStr}`,
+      targetRole: 'santri',
+    }).catch((err) => console.warn('Push notification trigger error:', err));
 
     return {
       success: true,
