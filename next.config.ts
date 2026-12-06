@@ -5,6 +5,7 @@ const nextConfig: NextConfig = {
   typescript: {
     ignoreBuildErrors: true,
   },
+  serverExternalPackages: ['web-push'],
   allowedDevOrigins: ['192.168.56.1', 'localhost:3000'],
   cacheComponents: true,
   partialPrefetching: true,

@@ -1,6 +1,6 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { NextRequest, NextResponse, connection } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
-import webpush from 'web-push';
+import * as webpush from 'web-push';
 import { getWibDateStr, getWibTimeParts } from '@/lib/schedule';
 import {
   addDaysToDateStr,
@@ -21,6 +21,7 @@ function detectSlotFromWibHour(hour: number): ReminderSlot | null {
 }
 
 export async function GET(req: NextRequest) {
+  await connection();
   try {
     // Opsional proteksi dengan CRON_SECRET jika diatur di Vercel
     const cronSecret = process.env.CRON_SECRET;
