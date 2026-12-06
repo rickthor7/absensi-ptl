@@ -567,14 +567,18 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       if (!sessErr && sessData) {
         // Enforce activity_name, activity_code, duration_minutes from activities
         const hydrated = (sessData as any[]).map((s) => {
-          const act = availableActs.find((a) => a.id === s.activity_id);
+          const act =
+            availableActs.find((a) => a.id === s.activity_id) ||
+            SEED_ACTIVITIES.find((a) => a.id === s.activity_id);
           const opens = new Date(s.opens_at).getTime();
           const closes = new Date(s.closes_at).getTime();
           const dur = Math.round((closes - opens) / 60000) || 60;
+          const validStoredName =
+            s.activity_name && s.activity_name !== 'Kegiatan' ? s.activity_name : '';
           return {
             ...s,
-            activity_name: s.activity_name || act?.name || 'Kegiatan',
-            activity_code: s.activity_code || act?.code || 'KEGIATAN',
+            activity_name: act?.name || validStoredName || 'Kegiatan Pondok',
+            activity_code: act?.code || s.activity_code || 'KEGIATAN',
             duration_minutes: s.duration_minutes || dur,
           };
         });

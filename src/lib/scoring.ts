@@ -103,6 +103,28 @@ export function isActivitySessionActive(
   return hasHadir;
 }
 
+/**
+ * Mengecek apakah suatu sesi presensi pada tanggal tertentu SAAT INI MASIH DIBUKA
+ * (status === 'open' dan waktu closes_at belum lewat).
+ * Selama sesi masih dibuka, santri yang belum absen TIDAK boleh langsung ditandai Alpa.
+ */
+export function isActivitySessionOpen(
+  activityId: string,
+  dateStr: string,
+  attendanceSessions: AttendanceSession[] = [],
+  now: Date = new Date()
+): boolean {
+  return attendanceSessions.some((s) => {
+    if (s.activity_id !== activityId) return false;
+    const sDate =
+      s.operational_date?.substring(0, 10) || (s.opens_at ? getWibDateStr(s.opens_at) : '');
+    if (sDate !== dateStr) return false;
+    if (s.status !== 'open') return false;
+    const closesMs = new Date(s.closes_at).getTime();
+    return !isNaN(closesMs) && closesMs > now.getTime();
+  });
+}
+
 export interface StudentAttendanceSummary {
   hadirCount: number;
   izinCount: number;
@@ -210,7 +232,11 @@ export function calculateStudentAttendanceSummary({
         alpaCount++;
       }
     } else {
-      // Sesi aktif tetapi santri tidak hadir dan tidak izin -> ALPA
+      // Jika sesi saat ini MASIH DIBUKA (timer belum habis/belum ditutup), jangan langsung hitung Alpa
+      if (isActivitySessionOpen(session.activity.id, session.dateStr, attendanceSessions, now)) {
+        continue;
+      }
+      // Sesi sudah ditutup/berakhir tetapi santri tidak hadir dan tidak izin -> ALPA
       alpaCount++;
     }
   }
@@ -400,7 +426,11 @@ export function calculateMonthlyScores(
           activityScores[actId].alpa += 1;
         }
       } else {
-        // SANTRI TIDAK ABSEN PADA SESI YANG SUDAH LEWAT: OTOMATIS ALPA!
+        // Jika sesi saat ini MASIH DIBUKA (timer belum habis/belum ditutup), jangan langsung hitung Alpa
+        if (isActivitySessionOpen(actId, session.dateStr, attendanceSessions, now)) {
+          continue;
+        }
+        // SANTRI TIDAK ABSEN PADA SESI YANG SUDAH DITUTUP: OTOMATIS ALPA!
         alpaCount += 1;
         activityScores[actId].alpa += 1;
       }

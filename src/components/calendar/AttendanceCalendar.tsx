@@ -12,7 +12,11 @@ import {
   timeStringToMinutes,
   formatIndonesianDate,
 } from '@/lib/schedule';
-import { isActivitySessionActive, calculateStudentAttendanceSummary } from '@/lib/scoring';
+import {
+  isActivitySessionActive,
+  isActivitySessionOpen,
+  calculateStudentAttendanceSummary,
+} from '@/lib/scoring';
 import {
   ChevronLeft,
   ChevronRight,
@@ -140,8 +144,9 @@ export default function AttendanceCalendar() {
         (isToday && timeStringToMinutes(act.end_time) <= currentMinutesWib);
 
       const isActive = isActivitySessionActive(act.id, selectedDateStr, attendanceRecords, attendanceSessions);
+      const isStillOpen = isActivitySessionOpen(act.id, selectedDateStr, attendanceSessions, effectiveTime);
 
-      let effectiveStatus: 'hadir' | 'izin' | 'alpa' | 'upcoming' | 'libur';
+      let effectiveStatus: 'hadir' | 'izin' | 'alpa' | 'open' | 'upcoming' | 'libur';
       if (rec) {
         if (
           rec.musyrif_status === 'hadir' ||
@@ -166,8 +171,11 @@ export default function AttendanceCalendar() {
         // Tidak ada record
         if (!isActive) {
           effectiveStatus = isPastSession ? 'libur' : 'upcoming';
+        } else if (isStillOpen) {
+          // Sesi sedang dibuka (timer belum tutup) -> abu-abu, belum Alpa
+          effectiveStatus = 'open';
         } else {
-          effectiveStatus = isPastSession ? 'alpa' : 'upcoming';
+          effectiveStatus = 'alpa';
         }
       }
 
@@ -179,7 +187,7 @@ export default function AttendanceCalendar() {
         effectiveStatus,
       };
     });
-  }, [activities, attendanceRecords, attendanceSessions, currentMinutesWib, selectedDateStr, studentRecords, todayStr]);
+  }, [activities, attendanceRecords, attendanceSessions, currentMinutesWib, effectiveTime, selectedDateStr, studentRecords, todayStr]);
 
   return (
     <div className="space-y-5">
@@ -337,16 +345,14 @@ export default function AttendanceCalendar() {
                     {dayNum}
                   </span>
 
-                  {/* Dot Indicators: Hadir (Hijau), Izin (Kuning), Alpa / Tidak Absen (Merah) - Hanya sesi aktif */}
+                  {/* Dot Indicators: Hadir (Hijau), Izin Disetujui (Kuning), Menunggu / Sedang Dibuka (Abu-abu), Alpa (Merah) */}
                   <div className="flex items-center gap-0.5 sm:gap-1 flex-wrap justify-center max-w-full pb-0.5">
                     {scheduled.map((act) => {
                       const isActive = isActivitySessionActive(act.id, dateStr, attendanceRecords, attendanceSessions);
                       if (!isActive) return null;
 
                       const rec = dayRecords.find((r) => r.activity_id === act.id);
-                      const isPastSession =
-                        isPastDay ||
-                        (isToday && timeStringToMinutes(act.end_time) <= currentMinutesWib);
+                      const isStillOpen = isActivitySessionOpen(act.id, dateStr, attendanceSessions, effectiveTime);
 
                       if (rec) {
                         const meta = STATUS_META[rec.status] || STATUS_META.hadir_valid;
@@ -359,18 +365,25 @@ export default function AttendanceCalendar() {
                         );
                       }
 
-                      // Tidak ada record presensi pada sesi aktif yang telah lewat
-                      if (isPastSession) {
+                      // Sesi sedang dibuka dan timer belum tutup -> Abu-abu (belum Alpa)
+                      if (isStillOpen) {
                         return (
                           <span
-                            key={`alpa-${act.id}`}
-                            className="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-rose-500 shadow-xs"
-                            title={`${act.name}: Alpa (Sesi Aktif Terlewat)`}
+                            key={`open-${act.id}`}
+                            className="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-stone-400 shadow-xs"
+                            title={`${act.name}: Sedang Dibuka (Belum Absen)`}
                           />
                         );
                       }
 
-                      return null;
+                      // Sesi aktif sudah ditutup / berakhir dan santri tidak absen -> Merah (Alpa)
+                      return (
+                        <span
+                          key={`alpa-${act.id}`}
+                          className="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-rose-500 shadow-xs"
+                          title={`${act.name}: Alpa (Sesi Ditutup)`}
+                        />
+                      );
                     })}
                   </div>
                 </button>
@@ -520,6 +533,35 @@ export default function AttendanceCalendar() {
 
                     <p className="text-[11px] text-stone-400">
                       Sesi presensi ini tidak dibuka oleh Musyrif atau santri diliburkan pada tanggal ini. Tidak dihitung ke persentase alpa.
+                    </p>
+                  </div>
+                );
+              }
+
+              // Jika sesi sedang dibuka (timer belum habis / belum ditutup) dan santri belum absen
+              if (effectiveStatus === 'open') {
+                return (
+                  <div
+                    key={`open-${activity.id}`}
+                    className="p-4 rounded-2xl border border-stone-300 dark:border-stone-700 bg-stone-100/70 dark:bg-stone-800/50 space-y-2"
+                  >
+                    <div className="flex items-start justify-between">
+                      <div>
+                        <h4 className="font-bold text-sm text-stone-900 dark:text-stone-100">
+                          {activity.name}
+                        </h4>
+                        <p className="text-[11px] text-stone-500">
+                          Jadwal: {activity.start_time} - {activity.end_time} WIB
+                        </p>
+                      </div>
+                      <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold border bg-stone-200 text-stone-700 border-stone-300 dark:bg-stone-700 dark:text-stone-200 dark:border-stone-600 flex items-center gap-1">
+                        <span className="w-1.5 h-1.5 rounded-full bg-stone-500 animate-pulse" />
+                        <span>Sedang Dibuka</span>
+                      </span>
+                    </div>
+
+                    <p className="text-[11px] text-stone-600 dark:text-stone-400">
+                      Sesi presensi sedang berlangsung (belum ditutup). Segera lakukan absensi sebelum timer sesi habis agar tidak tercatat Alpa.
                     </p>
                   </div>
                 );

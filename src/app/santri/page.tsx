@@ -457,20 +457,28 @@ export default function SantriDashboardPage() {
                 <div className="space-y-2">
                   <h3 className="font-extrabold text-lg text-stone-900 dark:text-stone-100">
                     {activeSessions.length === 1
-                      ? activeSessions[0].activity_name
+                      ? activities.find((a) => a.id === activeSessions[0].activity_id)?.name ||
+                        (activeSessions[0].activity_name && activeSessions[0].activity_name !== 'Kegiatan'
+                          ? activeSessions[0].activity_name
+                          : activeActivity?.name || 'Kegiatan Pondok')
                       : 'Multi-Sesi Presensi Aktif'}
                   </h3>
                   <div className="space-y-1.5">
                     {activeSessions.map((sess) => {
                       const remSec = getSessionRemainingSeconds(sess, effectiveTime);
                       const timerText = formatCountdownTimer(remSec);
+                      const resolvedActName =
+                        activities.find((a) => a.id === sess.activity_id)?.name ||
+                        (sess.activity_name && sess.activity_name !== 'Kegiatan'
+                          ? sess.activity_name
+                          : 'Kegiatan Pondok');
                       return (
                         <div
                           key={sess.id}
                           className="flex items-center justify-between p-2 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/60 dark:border-emerald-800/50 text-xs"
                         >
                           <span className="font-bold text-[#0D7B5F] dark:text-emerald-300">
-                            {sess.activity_name}
+                            {resolvedActName}
                           </span>
                           <span className="font-mono text-[11px] font-bold text-emerald-800 dark:text-emerald-200 flex items-center gap-1">
                             <Clock className="w-3.5 h-3.5 text-emerald-600" />
@@ -630,77 +638,72 @@ export default function SantriDashboardPage() {
       </div>
 
       {/* ══════════════════════════════════════════════════════════════ */}
-      {/* ── ROW 3: RIWAYAT & MINI KALENDER ── */}
+      {/* ── ROW 3: RIWAYAT PRESENSI TERKINI ── */}
       {/* ══════════════════════════════════════════════════════════════ */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
-        
-        {/* COL 1: Riwayat Terkini (lg:col-span-7) */}
-        <div className="lg:col-span-7 clean-card p-5 flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between pb-3 border-b border-stone-100 dark:border-stone-800">
-              <div className="flex items-center gap-2">
-                <History className="w-4 h-4 text-[#0D7B5F]" />
-                <h3 className="font-extrabold text-sm text-stone-900 dark:text-stone-100">
-                  Riwayat Presensi Terkini
-                </h3>
-              </div>
-              <Link
-                href="/santri/riwayat"
-                className="text-xs font-bold text-[#0D7B5F] dark:text-[#E0B45C] hover:underline"
-              >
-                Semua &rarr;
-              </Link>
+      <div className="clean-card p-5 flex flex-col justify-between">
+        <div>
+          <div className="flex items-center justify-between pb-3 border-b border-stone-100 dark:border-stone-800">
+            <div className="flex items-center gap-2">
+              <History className="w-4 h-4 text-[#0D7B5F]" />
+              <h3 className="font-extrabold text-sm text-stone-900 dark:text-stone-100">
+                Riwayat Presensi Terkini
+              </h3>
             </div>
-
-            <div className="divide-y divide-stone-100 dark:divide-stone-800 pt-1">
-              {studentRecords.length === 0 ? (
-                <div className="py-8 text-center text-xs text-stone-400">
-                  Belum ada riwayat absensi tercatat.
-                </div>
-              ) : (
-                studentRecords.slice(0, 4).map((rec) => {
-                  const meta = STATUS_META[rec.status];
-                  return (
-                    <div
-                      key={rec.id}
-                      className="py-2.5 flex items-center justify-between gap-2"
-                    >
-                      <div className="min-w-0">
-                        <p className="font-bold text-xs text-stone-800 dark:text-stone-200 truncate">
-                          {rec.activity_name || 'Kegiatan Pondok'}
-                        </p>
-                        <p className="text-[10px] text-stone-400">
-                          {rec.operational_date} • {formatTime24(rec.submitted_at)} WIB
-                        </p>
-                      </div>
-
-                      <span
-                        className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold border truncate ${meta.bgClass} ${meta.textClass} ${meta.borderClass}`}
-                      >
-                        {meta.label.split('—')[0].split('(')[0].trim()}
-                      </span>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          </div>
-
-          <div className="pt-3 border-t border-stone-100 dark:border-stone-800 mt-2 text-right">
             <Link
               href="/santri/riwayat"
-              className="text-xs font-bold text-stone-500 hover:text-[#0D7B5F] transition"
+              className="text-xs font-bold text-[#0D7B5F] dark:text-[#E0B45C] hover:underline"
             >
-              Lihat selengkapnya &rarr;
+              Semua &rarr;
             </Link>
+          </div>
+
+          <div className="divide-y divide-stone-100 dark:divide-stone-800 pt-1">
+            {studentRecords.length === 0 ? (
+              <div className="py-8 text-center text-xs text-stone-400">
+                Belum ada riwayat absensi tercatat.
+              </div>
+            ) : (
+              studentRecords.slice(0, 4).map((rec) => {
+                const meta = STATUS_META[rec.status];
+                const resolvedRecName =
+                  activities.find((a) => a.id === rec.activity_id)?.name ||
+                  (rec.activity_name && rec.activity_name !== 'Kegiatan'
+                    ? rec.activity_name
+                    : 'Kegiatan Pondok');
+                return (
+                  <div
+                    key={rec.id}
+                    className="py-2.5 flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-bold text-xs text-stone-800 dark:text-stone-200 truncate">
+                        {resolvedRecName}
+                      </p>
+                      <p className="text-[10px] text-stone-400">
+                        {rec.operational_date} • {formatTime24(rec.submitted_at)} WIB
+                      </p>
+                    </div>
+
+                    <span
+                      className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold border truncate ${meta.bgClass} ${meta.textClass} ${meta.borderClass}`}
+                    >
+                      {meta.label.split('—')[0].split('(')[0].trim()}
+                    </span>
+                  </div>
+                );
+              })
+            )}
           </div>
         </div>
 
-        {/* COL 2: Mini Kalender (lg:col-span-5) */}
-        <div className="lg:col-span-5">
-          <MiniCalendarWidget effectiveTime={effectiveTime} />
+        <div className="pt-3 border-t border-stone-100 dark:border-stone-800 mt-2 text-right">
+          <Link
+            href="/santri/riwayat"
+            className="text-xs font-bold text-stone-500 hover:text-[#0D7B5F] transition"
+          >
+            Lihat selengkapnya &rarr;
+          </Link>
         </div>
-
       </div>
 
       {/* ══════════════════════════════════════════════════════════════ */}

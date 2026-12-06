@@ -2,7 +2,7 @@
 
 import React, { useState, useMemo } from 'react';
 import { useStore } from '@/lib/store';
-import { StudentMonthlyScore, isActivitySessionActive } from '@/lib/scoring';
+import { StudentMonthlyScore, isActivitySessionActive, isActivitySessionOpen } from '@/lib/scoring';
 import { Activity, Profile, AttendanceRecord } from '@/types';
 import { getWibDateStr, getWibTimeParts, timeStringToMinutes } from '@/lib/schedule';
 import {
@@ -286,9 +286,14 @@ export default function RaportSantriModal({
             cells[col.key] = 'A';
             colAlpa[col.key]++;
           } else if (dateStr === todayStr) {
-            // Jika hari ini dan sesi aktif (sudah dibuka musyrif): langsung hitung alpa jika santri belum absen
-            cells[col.key] = 'A';
-            colAlpa[col.key]++;
+            // Jika sesi hari ini MASIH DIBUKA (timer belum tutup), jangan langsung tandai Alpa
+            const isStillOpen = isActivitySessionOpen(act.id, dateStr, attendanceSessions, effectiveTime);
+            if (isStillOpen) {
+              cells[col.key] = '';
+            } else {
+              cells[col.key] = 'A';
+              colAlpa[col.key]++;
+            }
           } else {
             cells[col.key] = '';
           }
