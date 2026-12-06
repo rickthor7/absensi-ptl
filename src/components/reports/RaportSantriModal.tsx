@@ -1,23 +1,21 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useStore } from '@/lib/store';
 import { StudentMonthlyScore, isActivitySessionActive, isActivitySessionOpen } from '@/lib/scoring';
-import { Activity, Profile, AttendanceRecord } from '@/types';
-import { getWibDateStr, getWibTimeParts, timeStringToMinutes } from '@/lib/schedule';
+import { Activity, Profile } from '@/types';
+import { getWibDateStr, getWibTimeParts } from '@/lib/schedule';
 import {
   X,
-  Printer,
   Download,
   Calendar,
   ChevronLeft,
   ChevronRight,
   User,
-  GraduationCap,
-  Sparkles,
   FileSpreadsheet,
-  CheckCircle2,
-  Info,
+  ZoomIn,
+  ZoomOut,
+  Maximize2,
 } from 'lucide-react';
 
 interface RaportSantriModalProps {
@@ -95,24 +93,62 @@ export default function RaportSantriModal({
     return list;
   }, [effectiveTime]);
 
-  const santriProfiles = useMemo(() => {
-    return profiles.filter((p) => p.role === 'santri');
-  }, [profiles]);
+  const isSantriView = currentUser.role === 'santri';
 
-  // Selected student index
+  const santriProfiles = useMemo(() => {
+    const allSantri = profiles.filter((p) => p.role === 'santri');
+    if (isSantriView) {
+      const own = allSantri.find((p) => p.id === currentUser.id);
+      return own ? [own] : [currentUser];
+    }
+    return allSantri;
+  }, [profiles, isSantriView, currentUser]);
+
+  // Selected student index (Santri HANYA boleh melihat raport miliknya sendiri)
   const [selectedStudentId, setSelectedStudentId] = useState<string>(() => {
-    if (initialStudentId) return initialStudentId;
     if (currentUser.role === 'santri') return currentUser.id;
+    if (initialStudentId) return initialStudentId;
     return santriProfiles[0]?.id || '';
   });
 
   const currentStudent = useMemo(() => {
+    if (isSantriView) {
+      return santriProfiles.find((s) => s.id === currentUser.id) || currentUser;
+    }
     return santriProfiles.find((s) => s.id === selectedStudentId) || santriProfiles[0];
-  }, [santriProfiles, selectedStudentId]);
+  }, [isSantriView, santriProfiles, currentUser, selectedStudentId]);
 
   const currentStudentIndex = useMemo(() => {
     return santriProfiles.findIndex((s) => s.id === currentStudent?.id);
   }, [santriProfiles, currentStudent]);
+
+  // Zoom level dokumen (40% - 150%). Otomatis fit lebar layar di HP saat pertama dibuka
+  const [zoomPercent, setZoomPercent] = useState<number>(100);
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const vw = window.innerWidth;
+      if (vw < 480) {
+        setZoomPercent(50);
+      } else if (vw < 768) {
+        setZoomPercent(70);
+      } else {
+        setZoomPercent(100);
+      }
+    }
+  }, []);
+
+  const handleZoomOut = () => setZoomPercent((z) => Math.max(40, z - 10));
+  const handleZoomIn = () => setZoomPercent((z) => Math.min(150, z + 10));
+  const handleZoomFit = () => {
+    if (typeof window !== 'undefined') {
+      const vw = window.innerWidth;
+      if (vw < 480) setZoomPercent(50);
+      else if (vw < 768) setZoomPercent(70);
+      else setZoomPercent(100);
+    } else {
+      setZoomPercent(100);
+    }
+  };
 
   // Activity columns definition matching exactly the spreadsheet
   // Columns: LAIL, SUBUH, TAHFIDZ_PAGI, NGAJI_KITAB, MAGHRIB, ISYA, TAHFIDZ_MALAM
@@ -400,31 +436,97 @@ export default function RaportSantriModal({
     document.body.removeChild(link);
   };
 
-  const handlePrint = () => {
-    window.print();
-  };
-
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto bg-black/70 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 print:p-0 print:bg-white print:static print:overflow-visible">
-      {/* Container Box */}
-      <div className="bg-white dark:bg-[#0C1713] text-stone-900 dark:text-stone-100 rounded-3xl shadow-2xl border border-stone-200 dark:border-[#1C3A2E] w-full max-w-5xl overflow-hidden flex flex-col max-h-[95vh] print:max-h-none print:shadow-none print:border-none print:rounded-none">
-
-        {/* ══ TOP ACTION TOOLBAR (Hidden in Print) ══ */}
-        <div className="p-3.5 sm:p-4 bg-gradient-to-r from-[#082F23] to-[#0D7B5F] text-white flex flex-wrap items-center justify-between gap-3 shrink-0 print:hidden">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-white/10 flex items-center justify-center text-[#D4A24C]">
-              <FileSpreadsheet className="w-5 h-5" />
+    <div className="fixed inset-0 z-50 bg-stone-200 dark:bg-stone-950 flex flex-col print:bg-white print:static">
+      {/* ══ TOP ACTION HEADER (Full Width, Always Visible Close Button in Top-Right) ══ */}
+      <div className="bg-gradient-to-r from-[#082F23] to-[#0D7B5F] text-white px-3.5 py-3 sm:px-6 sm:py-3.5 shadow-md shrink-0 print:hidden space-y-2.5">
+        {/* Baris 1: Judul di Kiri + Tombol Silang (X) Jelas di Pojok Kanan Atas */}
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-white/10 flex items-center justify-center text-[#D4A24C] shrink-0">
+              <FileSpreadsheet className="w-4 h-4 sm:w-5 sm:h-5" />
             </div>
-            <div>
-              <h2 className="text-sm font-bold tracking-tight">Raport Mutaba&apos;ah Yaumiyah</h2>
-              <p className="text-[10px] text-emerald-200/70">Format Tabel Bulanan &amp; Detail Perhitungan</p>
+            <div className="min-w-0">
+              <h2 className="text-sm sm:text-base font-extrabold tracking-tight truncate">
+                Raport Mutaba&apos;ah Yaumiyah
+              </h2>
+              <p className="text-[10px] text-emerald-200/80 truncate">
+                Dokumen Rekap Kehadiran Bulanan Santri
+              </p>
             </div>
           </div>
 
-          <div className="flex items-center flex-wrap gap-2">
+          {/* Tombol Silang (X) Pojok Kanan Atas — Selalu Terlihat */}
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Tutup Raport"
+            title="Tutup Raport"
+            className="p-2 rounded-xl bg-white/15 hover:bg-rose-500 text-white border border-white/25 transition shrink-0 cursor-pointer active:scale-95"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Baris 2: Urutan — NAMA SANTRI dulu, lalu BULAN di bawahnya */}
+        <div className="flex flex-col gap-2">
+          {/* 1. NAMA SANTRI */}
+          {isSantriView ? (
+            <div className="flex items-center gap-2 bg-black/20 rounded-xl px-3 py-1.5 border border-white/15 w-full sm:w-fit">
+              <User className="w-3.5 h-3.5 text-[#D4A24C] shrink-0" />
+              <span className="text-xs font-bold text-white truncate">
+                {currentStudent?.full_name}
+                {currentStudent?.nickname ? ` (${currentStudent.nickname})` : ''}
+              </span>
+            </div>
+          ) : (
+            <div className="flex items-center gap-1 bg-black/20 rounded-xl px-1.5 py-1 border border-white/15 w-full sm:w-fit">
+              <button
+                type="button"
+                disabled={currentStudentIndex <= 0}
+                onClick={() => {
+                  if (currentStudentIndex > 0) {
+                    setSelectedStudentId(santriProfiles[currentStudentIndex - 1].id);
+                  }
+                }}
+                className="p-1 hover:bg-white/10 rounded-lg disabled:opacity-30 cursor-pointer shrink-0"
+                title="Santri Sebelumnya"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <User className="w-3.5 h-3.5 text-[#D4A24C] shrink-0 ml-1" />
+              <select
+                value={selectedStudentId}
+                onChange={(e) => setSelectedStudentId(e.target.value)}
+                className="bg-transparent text-white text-xs font-bold flex-1 sm:w-64 truncate focus:outline-none cursor-pointer px-1"
+              >
+                {santriProfiles.map((s) => (
+                  <option key={s.id} value={s.id} className="bg-[#082F23] text-white">
+                    {s.full_name} ({s.nickname || s.student_number || 'Santri'})
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                disabled={currentStudentIndex >= santriProfiles.length - 1}
+                onClick={() => {
+                  if (currentStudentIndex < santriProfiles.length - 1) {
+                    setSelectedStudentId(santriProfiles[currentStudentIndex + 1].id);
+                  }
+                }}
+                className="p-1 hover:bg-white/10 rounded-lg disabled:opacity-30 cursor-pointer shrink-0"
+                title="Santri Selanjutnya"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
+          {/* 2. BULAN (di bawah Nama) + Kontrol Zoom + Unduh CSV */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
             {/* Month Select */}
-            <div className="flex items-center gap-1.5 bg-black/20 rounded-xl px-2.5 py-1.5 border border-white/15">
-              <Calendar className="w-3.5 h-3.5 text-[#D4A24C]" />
+            <div className="flex items-center gap-1.5 bg-black/20 rounded-xl px-3 py-1.5 border border-white/15">
+              <Calendar className="w-3.5 h-3.5 text-[#D4A24C] shrink-0" />
               <select
                 value={selectedMonthKey}
                 onChange={(e) => setSelectedMonthKey(e.target.value)}
@@ -438,84 +540,67 @@ export default function RaportSantriModal({
               </select>
             </div>
 
-            {/* Student Switcher (If multiple students available) */}
-            {santriProfiles.length > 1 && (
-              <div className="flex items-center gap-1 bg-black/20 rounded-xl px-1.5 py-1 border border-white/15">
+            {/* Zoom Controls + Unduh CSV */}
+            <div className="flex items-center gap-2">
+              {/* Zoom Out / Level / Zoom In / Fit */}
+              <div className="flex items-center gap-0.5 bg-black/25 rounded-xl p-1 border border-white/15">
                 <button
                   type="button"
-                  disabled={currentStudentIndex <= 0}
-                  onClick={() => {
-                    if (currentStudentIndex > 0) {
-                      setSelectedStudentId(santriProfiles[currentStudentIndex - 1].id);
-                    }
-                  }}
-                  className="p-1 hover:bg-white/10 rounded-lg disabled:opacity-30 cursor-pointer"
-                  title="Santri Sebelumnya"
+                  onClick={handleZoomOut}
+                  disabled={zoomPercent <= 40}
+                  title="Perkecil (Zoom Out)"
+                  className="p-1 rounded-lg hover:bg-white/15 disabled:opacity-30 text-white transition cursor-pointer"
                 >
-                  <ChevronLeft className="w-4 h-4" />
+                  <ZoomOut className="w-3.5 h-3.5" />
                 </button>
-                <select
-                  value={selectedStudentId}
-                  onChange={(e) => setSelectedStudentId(e.target.value)}
-                  className="bg-transparent text-white text-xs font-semibold max-w-[160px] truncate focus:outline-none cursor-pointer px-1"
-                >
-                  {santriProfiles.map((s) => (
-                    <option key={s.id} value={s.id} className="bg-[#082F23] text-white">
-                      {s.full_name} ({s.nickname || s.student_number || 'Santri'})
-                    </option>
-                  ))}
-                </select>
                 <button
                   type="button"
-                  disabled={currentStudentIndex >= santriProfiles.length - 1}
-                  onClick={() => {
-                    if (currentStudentIndex < santriProfiles.length - 1) {
-                      setSelectedStudentId(santriProfiles[currentStudentIndex + 1].id);
-                    }
-                  }}
-                  className="p-1 hover:bg-white/10 rounded-lg disabled:opacity-30 cursor-pointer"
-                  title="Santri Selanjutnya"
+                  onClick={handleZoomFit}
+                  title="Reset ke ukuran layar"
+                  className="px-1.5 py-0.5 rounded-md hover:bg-white/15 text-[11px] font-mono font-bold text-[#E8C36E] min-w-[42px] text-center cursor-pointer"
                 >
-                  <ChevronRight className="w-4 h-4" />
+                  {zoomPercent}%
+                </button>
+                <button
+                  type="button"
+                  onClick={handleZoomIn}
+                  disabled={zoomPercent >= 150}
+                  title="Perbesar (Zoom In)"
+                  className="p-1 rounded-lg hover:bg-white/15 disabled:opacity-30 text-white transition cursor-pointer"
+                >
+                  <ZoomIn className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleZoomFit}
+                  title="Pas di Layar (Fit)"
+                  className="p-1 rounded-lg hover:bg-white/15 text-emerald-200 transition cursor-pointer hidden sm:inline-flex"
+                >
+                  <Maximize2 className="w-3.5 h-3.5" />
                 </button>
               </div>
-            )}
 
-            {/* Download CSV */}
-            <button
-              type="button"
-              onClick={handleDownloadCSV}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold border border-white/15 transition cursor-pointer btn-press"
-              title="Unduh Excel / CSV"
-            >
-              <Download className="w-3.5 h-3.5 text-[#D4A24C]" />
-              <span className="hidden sm:inline">Unduh CSV</span>
-            </button>
-
-            {/* Print Button */}
-            <button
-              type="button"
-              onClick={handlePrint}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#D4A24C] hover:bg-[#E8C36E] text-[#082F23] text-xs font-bold transition shadow-sm cursor-pointer btn-press"
-              title="Cetak Raport"
-            >
-              <Printer className="w-3.5 h-3.5" />
-              <span>Cetak Rapot</span>
-            </button>
-
-            {/* Close */}
-            <button
-              type="button"
-              onClick={onClose}
-              className="p-1.5 rounded-xl hover:bg-white/10 text-white/70 hover:text-white transition cursor-pointer"
-            >
-              <X className="w-5 h-5" />
-            </button>
+              {/* Download CSV */}
+              <button
+                type="button"
+                onClick={handleDownloadCSV}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#D4A24C] hover:bg-[#E8C36E] text-[#082F23] text-xs font-extrabold transition shadow-sm cursor-pointer active:scale-95"
+                title="Unduh Raport CSV / Excel"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Unduh CSV</span>
+              </button>
+            </div>
           </div>
         </div>
+      </div>
 
-        {/* ══ SCROLLABLE REPORT BODY ══ */}
-        <div className="overflow-y-auto overflow-x-auto p-4 sm:p-6 lg:p-8 space-y-5 print:p-0 print:overflow-visible">
+      {/* ══ FULL-PAGE DOCUMENT CANVAS (ZOOMABLE & SCROLLABLE 2 ARAH) ══ */}
+      <div className="flex-1 overflow-auto p-3 sm:p-6 print:p-0 print:overflow-visible">
+        <div
+          className="mx-auto w-[840px] bg-white text-stone-900 rounded-xl shadow-xl border border-stone-300 p-6 sm:p-8 space-y-5 print:w-full print:shadow-none print:border-none print:rounded-none print:p-0"
+          style={{ zoom: zoomPercent / 100 }}
+        >
 
           {/* ══ 1. TITLE BANNER ══ */}
           <div
@@ -526,14 +611,14 @@ export default function RaportSantriModal({
           </div>
 
           {/* ══ 2. HEADER INFO (NAMA SANTRI & BULAN) ══ */}
-          <div className="space-y-1 text-xs sm:text-sm font-bold text-stone-900 dark:text-stone-100">
+          <div className="space-y-1 text-xs sm:text-sm font-bold text-stone-900">
             <div className="flex items-center gap-2">
-              <span className="w-28 sm:w-32 shrink-0 text-stone-600 dark:text-stone-400 font-semibold">Nama Santri</span>
-              <span className="uppercase text-stone-900 dark:text-white font-extrabold">: {currentStudent?.full_name}</span>
+              <span className="w-28 sm:w-32 shrink-0 text-stone-600 font-semibold">Nama Santri</span>
+              <span className="uppercase text-stone-900 font-extrabold">: {currentStudent?.full_name}</span>
             </div>
             <div className="flex items-center gap-2">
-              <span className="w-28 sm:w-32 shrink-0 text-stone-600 dark:text-stone-400 font-semibold">Bulan</span>
-              <span className="uppercase text-stone-900 dark:text-white font-extrabold">: {monthLabel}</span>
+              <span className="w-28 sm:w-32 shrink-0 text-stone-600 font-semibold">Bulan</span>
+              <span className="uppercase text-stone-900 font-extrabold">: {monthLabel}</span>
             </div>
           </div>
 
@@ -561,15 +646,15 @@ export default function RaportSantriModal({
                 {monthData.days.map((row) => (
                   <tr
                     key={row.dateStr}
-                    className="border-b border-stone-200 dark:border-stone-800 hover:bg-stone-50/50 dark:hover:bg-stone-900/50 transition-colors text-[11px] sm:text-xs"
+                    className="border-b border-stone-200 hover:bg-stone-50/70 transition-colors text-[11px] sm:text-xs"
                   >
                     {/* Hari */}
-                    <td className="border-r border-[#8EA9DB] py-1 px-2 font-medium text-stone-800 dark:text-stone-200">
+                    <td className="border-r border-[#8EA9DB] py-1 px-2 font-medium text-stone-800">
                       {row.dayName}
                     </td>
 
                     {/* Tanggal */}
-                    <td className="border-r border-[#8EA9DB] py-1 px-2 font-mono text-stone-700 dark:text-stone-300">
+                    <td className="border-r border-[#8EA9DB] py-1 px-2 font-mono text-stone-700">
                       {row.dateStr}
                     </td>
 
@@ -666,7 +751,7 @@ export default function RaportSantriModal({
                     >
                       POIN KEAKTIFAN
                     </td>
-                    <td className="border-r border-[#8EA9DB] py-1.5 px-4 font-bold text-stone-800 dark:text-stone-200 w-28">
+                    <td className="border-r border-[#8EA9DB] py-1.5 px-4 font-bold text-stone-800 w-28">
                       HADIR
                     </td>
                     <td className="border-r border-[#8EA9DB] py-1.5 px-4 font-mono font-bold text-center w-24">
@@ -675,14 +760,14 @@ export default function RaportSantriModal({
                     <td className="border-r border-[#8EA9DB] py-1.5 px-4 font-mono font-bold text-center w-24">
                       {monthData.totals.poinHadir}
                     </td>
-                    <td rowSpan={2} className="py-1.5 px-4 font-mono font-extrabold text-center text-sm text-[#1F497D] bg-stone-50 dark:bg-stone-900/60">
+                    <td rowSpan={2} className="py-1.5 px-4 font-mono font-extrabold text-center text-sm text-[#1F497D] bg-stone-50">
                       {monthData.totals.poin}
                     </td>
                   </tr>
 
                   {/* Izin */}
                   <tr className="border-b border-[#8EA9DB]">
-                    <td className="border-r border-[#8EA9DB] py-1.5 px-4 font-bold text-stone-800 dark:text-stone-200">
+                    <td className="border-r border-[#8EA9DB] py-1.5 px-4 font-bold text-stone-800">
                       IZIN
                     </td>
                     <td className="border-r border-[#8EA9DB] py-1.5 px-4 font-mono font-bold text-center">
@@ -695,7 +780,7 @@ export default function RaportSantriModal({
 
                   {/* Alpa */}
                   <tr>
-                    <td className="border-r border-[#8EA9DB] py-1.5 px-4 font-bold text-stone-800 dark:text-stone-200">
+                    <td className="border-r border-[#8EA9DB] py-1.5 px-4 font-bold text-stone-800">
                       ALPA
                     </td>
                     <td className="border-r border-[#8EA9DB] py-1.5 px-4 font-mono font-bold text-center">
@@ -704,7 +789,7 @@ export default function RaportSantriModal({
                     <td className="border-r border-[#8EA9DB] py-1.5 px-4 font-mono font-bold text-center text-stone-400">
                       0
                     </td>
-                    <td className="py-1.5 px-4 bg-stone-50 dark:bg-stone-900/60" />
+                    <td className="py-1.5 px-4 bg-stone-50" />
                   </tr>
                 </tbody>
               </table>
@@ -721,10 +806,10 @@ export default function RaportSantriModal({
                     >
                       TOTAL KEGIATAN
                     </td>
-                    <td className="py-2 px-4 font-mono font-black text-sm text-center w-28 bg-white dark:bg-stone-900">
+                    <td className="py-2 px-4 font-mono font-black text-sm text-center w-28 bg-white text-stone-900">
                       {monthData.totals.totalKegiatan}
                     </td>
-                    <td className="text-[11px] text-stone-500 px-3 italic bg-stone-50/50 dark:bg-stone-950/40">
+                    <td className="text-[11px] text-stone-600 px-3 italic bg-stone-50/70">
                       Total akumulasi seluruh sesi kegiatan wajib santri
                     </td>
                   </tr>
@@ -743,10 +828,10 @@ export default function RaportSantriModal({
                     >
                       PERSENTASE KEAKTIFAN
                     </td>
-                    <td className="py-2.5 px-4 font-mono font-black text-base text-center w-28 bg-white dark:bg-stone-900 text-[#1F497D] dark:text-[#8EA9DB]">
+                    <td className="py-2.5 px-4 font-mono font-black text-base text-center w-28 bg-white text-[#1F497D]">
                       {monthData.totals.percentage.toFixed(2).replace('.', ',')}%
                     </td>
-                    <td className="text-[11px] px-3 font-semibold bg-stone-50/50 dark:bg-stone-950/40">
+                    <td className="text-[11px] px-3 font-semibold bg-stone-50/70">
                       {monthData.totals.percentage >= 85 ? (
                         <span className="text-emerald-700 font-bold">⭐ Kategori Mumtaz (Sangat Baik)</span>
                       ) : monthData.totals.percentage >= 70 ? (
