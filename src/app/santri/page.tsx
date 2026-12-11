@@ -33,7 +33,7 @@ import {
   FileQuestion,
 } from 'lucide-react';
 import { STATUS_META } from '@/lib/constants';
-import { calculateStudentAttendanceSummary } from '@/lib/scoring';
+import { calculateStudentAttendanceSummary, isExcludedInitialDate } from '@/lib/scoring';
 import RaportSantriModal from '@/components/reports/RaportSantriModal';
 import PushNotificationBanner from '@/components/notifications/PushNotificationBanner';
 
@@ -283,9 +283,7 @@ export default function SantriDashboardPage() {
   const studentRecords = useMemo(() => {
     return attendanceRecords.filter((r) => {
       if (r.student_id !== currentUser.id) return false;
-      const rDate = r.operational_date?.substring(0, 10);
-      const rDay = rDate?.substring(8, 10);
-      if (rDay === '11' || rDay === '12' || rDay === '13') return false;
+      if (isExcludedInitialDate(r.operational_date)) return false;
       return true;
     });
   }, [attendanceRecords, currentUser.id]);

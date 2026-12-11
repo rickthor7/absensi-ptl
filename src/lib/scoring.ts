@@ -64,23 +64,80 @@ export interface GlobalMonthlyStats {
  * 3. Jika Musyrif tidak membuka sesi dan tidak ada santri yang hadir (meski ada data santri yang mengajukan izin),
  *    maka kegiatan dianggap LIBUR / KOSONG dan TIDAK masuk ke perhitungan sesi aktif.
  */
+/**
+ * Tanggal data awal uji coba yang dikecualikan dari perhitungan kegiatan aktif.
+ * HANYA berlaku untuk 11, 12, 13 November 2026 (bukan bulan Desember dst.).
+ */
+export const EXCLUDED_INITIAL_DATES = new Set(['2026-11-11', '2026-11-12', '2026-11-13']);
+
+export function isExcludedInitialDate(dateStr?: string | null): boolean {
+  if (!dateStr) return false;
+  return EXCLUDED_INITIAL_DATES.has(dateStr.substring(0, 10));
+}
+
+/**
+ * Klasifikasi konsisten untuk setiap record presensi: 'hadir' | 'izin' | 'alpa'.
+ * Memprioritaskan status eksplisit ('izin_disetujui' / 'izin_diajukan' / 'alpa' / 'izin_ditolak')
+ * agar santri yang izinnya disetujui TIDAK PERNAH salah terhitung sebagai Hadir.
+ */
+export function classifyAttendanceRecord(rec: AttendanceRecord): 'hadir' | 'izin' | 'alpa' {
+  // 1. Cek status IZIN eksplisit lebih dulu
+  if (
+    rec.status === 'izin_disetujui' ||
+    rec.status === 'izin_diajukan' ||
+    rec.musyrif_status === 'izin' ||
+    (rec.attendance_type === 'izin' &&
+      rec.status !== 'izin_ditolak' &&
+      rec.status !== 'alpa' &&
+      rec.status !== 'hadir_valid')
+  ) {
+    return 'izin';
+  }
+
+  // 2. Cek status ALPA / Ditolak eksplisit
+  if (
+    rec.status === 'alpa' ||
+    rec.status === 'izin_ditolak' ||
+    rec.status === 'ditolak_lokasi' ||
+    rec.musyrif_status === 'alpa'
+  ) {
+    return 'alpa';
+  }
+
+  // 3. Cek status HADIR
+  if (
+    rec.status === 'hadir_valid' ||
+    rec.musyrif_status === 'hadir' ||
+    rec.attendance_type === 'hadir'
+  ) {
+    return 'hadir';
+  }
+
+  return 'alpa';
+}
+
 export function isActivitySessionActive(
   activityId: string,
   dateStr: string,
   allAttendanceRecords: AttendanceRecord[],
   attendanceSessions: AttendanceSession[] = []
 ): boolean {
-  // Pengecualian data awal: Tanggal 11, 12, 13 tidak dihitung kegiatan (dianggap kosong/libur)
-  const dayStr = dateStr.substring(8, 10);
-  if (dayStr === '11' || dayStr === '12' || dayStr === '13') {
+  // Pengecualian data awal: HANYA 11, 12, 13 November 2026
+  if (isExcludedInitialDate(dateStr)) {
     return false;
   }
 
-  // 1. Cek sesi yang dibuka oleh musyrif
+  // 1. Cek sesi yang benar-benar dibuka oleh musyrif (durasi > 0 menit; abaikan sesi placeholder 0 menit dari pengajuan izin)
   const hasMusyrifSession = attendanceSessions.some((s) => {
     if (s.activity_id !== activityId) return false;
-    const sDate = s.operational_date || (s.opens_at ? getWibDateStr(s.opens_at) : '');
-    return sDate === dateStr;
+    const sDate =
+      s.operational_date?.substring(0, 10) || (s.opens_at ? getWibDateStr(s.opens_at) : '');
+    if (sDate !== dateStr) return false;
+    const opensMs = s.opens_at ? new Date(s.opens_at).getTime() : 0;
+    const closesMs = s.closes_at ? new Date(s.closes_at).getTime() : 0;
+    // Sesi placeholder dari izin punya opens_at === closes_at (durasi 0), jangan dianggap dibuka Musyrif
+    if (opensMs && closesMs && closesMs <= opensMs) return false;
+    return true;
   });
   if (hasMusyrifSession) return true;
 
@@ -90,14 +147,7 @@ export function isActivitySessionActive(
     const rDate = r.operational_date?.substring(0, 10) || getWibDateStr(r.submitted_at);
     if (rDate !== dateStr) return false;
 
-    return (
-      r.musyrif_status === 'hadir' ||
-      r.status === 'hadir_valid' ||
-      (r.attendance_type === 'hadir' &&
-        r.status !== 'ditolak_lokasi' &&
-        r.status !== 'alpa' &&
-        r.status !== 'izin_ditolak')
-    );
+    return classifyAttendanceRecord(r) === 'hadir';
   });
 
   return hasHadir;
@@ -210,23 +260,10 @@ export function calculateStudentAttendanceSummary({
     });
 
     if (rec) {
-      const isHadir =
-        rec.musyrif_status === 'hadir' ||
-        rec.status === 'hadir_valid' ||
-        (rec.attendance_type === 'hadir' &&
-          rec.status !== 'ditolak_lokasi' &&
-          rec.status !== 'alpa' &&
-          rec.status !== 'izin_ditolak');
-
-      const isIzin =
-        rec.musyrif_status === 'izin' ||
-        rec.status === 'izin_disetujui' ||
-        rec.status === 'izin_diajukan' ||
-        rec.attendance_type === 'izin';
-
-      if (isHadir) {
+      const cat = classifyAttendanceRecord(rec);
+      if (cat === 'hadir') {
         hadirCount++;
-      } else if (isIzin) {
+      } else if (cat === 'izin') {
         izinCount++;
       } else {
         alpaCount++;
@@ -250,8 +287,7 @@ export function calculateStudentAttendanceSummary({
 
   const reviewCount = studentRecords.filter((r) => {
     const rDate = r.operational_date?.substring(0, 10) || getWibDateStr(r.submitted_at);
-    const rDay = rDate.substring(8, 10);
-    if (rDay === '11' || rDay === '12' || rDay === '13') return false;
+    if (isExcludedInitialDate(rDate)) return false;
     return r.status === 'izin_diajukan' || r.status === 'perlu_tinjauan';
   }).length;
 
@@ -401,24 +437,12 @@ export function calculateMonthlyScores(
 
       if (rec) {
         matchedRecordIds.add(rec.id);
-        const isHadir =
-          rec.musyrif_status === 'hadir' ||
-          rec.status === 'hadir_valid' ||
-          (rec.attendance_type === 'hadir' &&
-            rec.status !== 'ditolak_lokasi' &&
-            rec.status !== 'alpa' &&
-            rec.status !== 'izin_ditolak');
+        const cat = classifyAttendanceRecord(rec);
 
-        const isIzin =
-          rec.musyrif_status === 'izin' ||
-          rec.status === 'izin_disetujui' ||
-          rec.status === 'izin_diajukan' ||
-          rec.attendance_type === 'izin';
-
-        if (isHadir) {
+        if (cat === 'hadir') {
           hadirCount += 1;
           activityScores[actId].hadir += 1;
-        } else if (isIzin) {
+        } else if (cat === 'izin') {
           izinCount += 1;
           activityScores[actId].izin += 1;
         } else {
@@ -462,24 +486,12 @@ export function calculateMonthlyScores(
         };
       }
 
-      const isHadir =
-        rec.musyrif_status === 'hadir' ||
-        rec.status === 'hadir_valid' ||
-        (rec.attendance_type === 'hadir' &&
-          rec.status !== 'ditolak_lokasi' &&
-          rec.status !== 'alpa' &&
-          rec.status !== 'izin_ditolak');
+      const cat = classifyAttendanceRecord(rec);
 
-      const isIzin =
-        rec.musyrif_status === 'izin' ||
-        rec.status === 'izin_disetujui' ||
-        rec.status === 'izin_diajukan' ||
-        rec.attendance_type === 'izin';
-
-      if (isHadir) {
+      if (cat === 'hadir') {
         hadirCount += 1;
         activityScores[actId].hadir += 1;
-      } else if (isIzin) {
+      } else if (cat === 'izin') {
         izinCount += 1;
         activityScores[actId].izin += 1;
       } else {

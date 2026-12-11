@@ -15,6 +15,8 @@ import {
 import {
   isActivitySessionActive,
   isActivitySessionOpen,
+  isExcludedInitialDate,
+  classifyAttendanceRecord,
   calculateStudentAttendanceSummary,
 } from '@/lib/scoring';
 import {
@@ -46,13 +48,11 @@ export default function AttendanceCalendar() {
   const currentWibTime = getWibTimeParts(effectiveTime);
   const currentMinutesWib = currentWibTime.hours * 60 + currentWibTime.minutes;
 
-  // Filter records for current student (kecualikan tgl 11, 12, 13 data awal)
+  // Filter records for current student (kecualikan hanya data awal Nov 11, 12, 13)
   const studentRecords = useMemo(() => {
     return attendanceRecords.filter((r) => {
       if (r.student_id !== currentUser.id) return false;
-      const rDate = r.operational_date?.substring(0, 10);
-      const rDay = rDate?.substring(8, 10);
-      if (rDay === '11' || rDay === '12' || rDay === '13') return false;
+      if (isExcludedInitialDate(r.operational_date)) return false;
       return true;
     });
   }, [attendanceRecords, currentUser.id]);
@@ -148,21 +148,10 @@ export default function AttendanceCalendar() {
 
       let effectiveStatus: 'hadir' | 'izin' | 'alpa' | 'open' | 'upcoming' | 'libur';
       if (rec) {
-        if (
-          rec.musyrif_status === 'hadir' ||
-          rec.status === 'hadir_valid' ||
-          (rec.attendance_type === 'hadir' &&
-            rec.status !== 'ditolak_lokasi' &&
-            rec.status !== 'alpa' &&
-            rec.status !== 'izin_ditolak')
-        ) {
+        const cat = classifyAttendanceRecord(rec);
+        if (cat === 'hadir') {
           effectiveStatus = 'hadir';
-        } else if (
-          rec.musyrif_status === 'izin' ||
-          rec.status === 'izin_disetujui' ||
-          rec.status === 'izin_diajukan' ||
-          rec.attendance_type === 'izin'
-        ) {
+        } else if (cat === 'izin') {
           effectiveStatus = isActive ? 'izin' : 'libur';
         } else {
           effectiveStatus = isActive ? 'alpa' : 'libur';

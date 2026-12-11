@@ -5,6 +5,7 @@ import { useStore } from '@/lib/store';
 import { AttendanceRecord } from '@/types';
 import { STATUS_META } from '@/lib/constants';
 import { formatTime24, getWibDateStr } from '@/lib/schedule';
+import { classifyAttendanceRecord, isExcludedInitialDate } from '@/lib/scoring';
 import AttendanceDetailModal from '@/components/attendance/AttendanceDetailModal';
 import { useRouter } from 'next/navigation';
 import {
@@ -36,12 +37,10 @@ export default function SantriRiwayatPage() {
   const [filterStatus, setFilterStatus] = useState<string>('all');
   const [searchTerm, setSearchTerm] = useState('');
 
-  // Filter records for this student only (kecualikan tgl 11, 12, 13 data awal)
+  // Filter records for this student only (kecualikan hanya data awal Nov 11, 12, 13)
   const studentRecords = attendanceRecords.filter((r) => {
     if (r.student_id !== currentUser.id) return false;
-    const rDate = r.operational_date?.substring(0, 10);
-    const rDay = rDate?.substring(8, 10);
-    if (rDay === '11' || rDay === '12' || rDay === '13') return false;
+    if (isExcludedInitialDate(r.operational_date)) return false;
     return true;
   });
 
@@ -59,21 +58,8 @@ export default function SantriRiwayatPage() {
     return true;
   });
 
-  const totalHadir = studentRecords.filter(
-    (r) =>
-      r.musyrif_status === 'hadir' ||
-      r.status === 'hadir_valid' ||
-      (r.attendance_type === 'hadir' &&
-        r.status !== 'ditolak_lokasi' &&
-        r.status !== 'alpa' &&
-        r.status !== 'izin_ditolak')
-  ).length;
-  const totalIzin = studentRecords.filter(
-    (r) =>
-      r.musyrif_status === 'izin' ||
-      r.status.startsWith('izin') ||
-      r.attendance_type === 'izin'
-  ).length;
+  const totalHadir = studentRecords.filter((r) => classifyAttendanceRecord(r) === 'hadir').length;
+  const totalIzin = studentRecords.filter((r) => classifyAttendanceRecord(r) === 'izin').length;
   const totalTinjau = studentRecords.filter((r) => r.status === 'perlu_tinjauan' || r.status === 'ditolak_lokasi').length;
 
   return (

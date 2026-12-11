@@ -2,7 +2,13 @@
 
 import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { useStore } from '@/lib/store';
-import { StudentMonthlyScore, isActivitySessionActive, isActivitySessionOpen } from '@/lib/scoring';
+import {
+  StudentMonthlyScore,
+  isActivitySessionActive,
+  isActivitySessionOpen,
+  isExcludedInitialDate,
+  classifyAttendanceRecord,
+} from '@/lib/scoring';
 import { Activity, Profile } from '@/types';
 import { getWibDateStr, getWibTimeParts } from '@/lib/schedule';
 import {
@@ -224,8 +230,7 @@ export default function RaportSantriModal({
       if (r.student_id !== currentStudent.id || !r.operational_date.startsWith(selectedMonthKey)) {
         return false;
       }
-      const rDay = r.operational_date.substring(8, 10);
-      if (rDay === '11' || rDay === '12' || rDay === '13') return false;
+      if (isExcludedInitialDate(r.operational_date)) return false;
       return true;
     });
 
@@ -295,25 +300,11 @@ export default function RaportSantriModal({
         });
 
         if (rec) {
-          const isHadir =
-            rec.musyrif_status === 'hadir' ||
-            rec.status === 'hadir_valid' ||
-            (rec.attendance_type === 'hadir' &&
-              rec.status !== 'ditolak_lokasi' &&
-              rec.status !== 'alpa' &&
-              rec.status !== 'izin_ditolak');
-
-          const isIzin =
-            rec.musyrif_status === 'izin' ||
-            rec.status === 'izin_disetujui' ||
-            rec.status === 'izin_diajukan' ||
-            rec.status === 'perlu_tinjauan' ||
-            rec.attendance_type === 'izin';
-
-          if (isHadir) {
+          const cat = classifyAttendanceRecord(rec);
+          if (cat === 'hadir') {
             cells[col.key] = 'H';
             colHadir[col.key]++;
-          } else if (isIzin) {
+          } else if (cat === 'izin') {
             cells[col.key] = 'I';
             colIzin[col.key]++;
           } else {

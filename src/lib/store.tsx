@@ -400,6 +400,7 @@ function consolidateActivities(list: Activity[]): Activity[] {
     result.push(act);
   }
 
+  return result;
   return result.sort((a, b) => (a.start_time || '').localeCompare(b.start_time || ''));
 }
 
@@ -1778,17 +1779,33 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     const supabase = getSupabase();
     if (supabase && isSupabaseConnected) {
       try {
-        await supabase.from('attendance_sessions').upsert(
-          {
-            id: sessionId,
-            activity_id: activity.id,
-            operational_date: todayStr,
-            opens_at: currentActiveSession ? currentActiveSession.opens_at : `${todayStr}T${activity.start_time}:00Z`,
-            closes_at: currentActiveSession ? currentActiveSession.closes_at : `${todayStr}T${activity.end_time}:00Z`,
-            status: 'open',
-          },
-          { onConflict: 'activity_id,operational_date' }
-        );
+        if (currentActiveSession) {
+          await supabase.from('attendance_sessions').upsert(
+            {
+              id: sessionId,
+              activity_id: activity.id,
+              operational_date: todayStr,
+              opens_at: currentActiveSession.opens_at,
+              closes_at: currentActiveSession.closes_at,
+              status: currentActiveSession.status,
+            },
+            { onConflict: 'activity_id,operational_date', ignoreDuplicates: true }
+          );
+        } else {
+          // Pengajuan izin saat sesi tidak dibuka Musyrif: JANGAN membuat status 'open'!
+          // Gunakan placeholder closed 0-menit (WIB +07:00) dengan ignoreDuplicates agar FK aman tapi sesi tetap libur.
+          await supabase.from('attendance_sessions').upsert(
+            {
+              id: sessionId,
+              activity_id: activity.id,
+              operational_date: todayStr,
+              opens_at: `${todayStr}T00:00:00+07:00`,
+              closes_at: `${todayStr}T00:00:00+07:00`,
+              status: 'closed',
+            },
+            { onConflict: 'activity_id,operational_date', ignoreDuplicates: true }
+          );
+        }
 
         await supabase.from('attendance_records').upsert({
           id: targetRecordId,
@@ -1933,14 +1950,19 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
       if (supabase && isSupabaseConnected) {
         try {
-          await supabase.from('attendance_sessions').upsert({
-            id: sessionId,
-            activity_id: activity.id,
-            operational_date: targetDate,
-            opens_at: `${targetDate}T${activity.start_time}:00Z`,
-            closes_at: `${targetDate}T${activity.end_time}:00Z`,
-            status: 'open',
-          });
+          // JANGAN pernah membuka sesi (status: 'open') hanya karena santri mengajukan izin!
+          // Pakai placeholder closed 0-menit (WIB +07:00) + ignoreDuplicates agar tidak menimpa sesi asli Musyrif.
+          await supabase.from('attendance_sessions').upsert(
+            {
+              id: sessionId,
+              activity_id: activity.id,
+              operational_date: targetDate,
+              opens_at: `${targetDate}T00:00:00+07:00`,
+              closes_at: `${targetDate}T00:00:00+07:00`,
+              status: 'closed',
+            },
+            { onConflict: 'activity_id,operational_date', ignoreDuplicates: true }
+          );
 
           await supabase.from('attendance_records').upsert({
             id: targetRecordId,
@@ -2007,11 +2029,31 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
     const targetIds = new Set(targetRecords.map((r) => r.id));
 
+    const resolvedPermType: AttendanceType | undefined =
+      status === 'izin_disetujui' || status === 'izin_diajukan'
+        ? 'izin'
+        : status === 'hadir_valid'
+          ? 'hadir'
+          : status === 'izin_ditolak' || status === 'alpa'
+            ? 'alpa'
+            : undefined;
+    const resolvedMusyrifPermStatus: 'hadir' | 'izin' | 'alpa' | undefined =
+      status === 'izin_disetujui'
+        ? 'izin'
+        : status === 'hadir_valid'
+          ? 'hadir'
+          : status === 'izin_ditolak' || status === 'alpa'
+            ? 'alpa'
+            : undefined;
+
     const updated = attendanceRecords.map((r) => {
       if (targetIds.has(r.id)) {
         return {
           ...r,
           status,
+          attendance_type: resolvedPermType || r.attendance_type,
+          musyrif_status: resolvedMusyrifPermStatus ?? r.musyrif_status,
+          is_verified: true,
           reviewed_by: currentUser.id,
           reviewed_by_name: currentUser.full_name,
           reviewed_at: effectiveTime.toISOString(),
@@ -2051,6 +2093,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             .from('attendance_records')
             .update({
               status,
+              ...(resolvedPermType ? { attendance_type: resolvedPermType } : {}),
+              ...(resolvedMusyrifPermStatus ? { musyrif_status: resolvedMusyrifPermStatus } : {}),
+              is_verified: true,
               reviewed_by: currentUser.id,
               reviewed_at: effectiveTime.toISOString(),
               review_note: reviewNote,
@@ -2095,11 +2140,27 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       corrected_at: effectiveTime.toISOString(),
     };
 
+    const resolvedCorrType: AttendanceType =
+      newStatus === 'hadir_valid'
+        ? 'hadir'
+        : newStatus === 'izin_disetujui' || newStatus === 'izin_diajukan'
+          ? 'izin'
+          : 'alpa';
+    const resolvedCorrMusyrif: 'hadir' | 'izin' | 'alpa' =
+      newStatus === 'hadir_valid'
+        ? 'hadir'
+        : newStatus === 'izin_disetujui' || newStatus === 'izin_diajukan'
+          ? 'izin'
+          : 'alpa';
+
     const updated = attendanceRecords.map((r) => {
       if (r.id === recordId) {
         return {
           ...r,
           status: newStatus,
+          attendance_type: resolvedCorrType,
+          musyrif_status: resolvedCorrMusyrif,
+          is_verified: true,
           audit_corrections: [...(r.audit_corrections || []), correctionEntry],
         };
       }
@@ -2127,7 +2188,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       try {
         await supabase
           .from('attendance_records')
-          .update({ status: newStatus })
+          .update({
+            status: newStatus,
+            attendance_type: resolvedCorrType,
+            musyrif_status: resolvedCorrMusyrif,
+            is_verified: true,
+          })
           .eq('id', recordId);
 
         await supabase.from('audit_logs').insert({
@@ -2334,14 +2400,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     const supabase = getSupabase();
     if (supabase && isSupabaseConnected) {
       try {
-        await supabase.from('attendance_sessions').upsert({
-          id: sessionId,
-          activity_id: activity.id,
-          operational_date: operationalDate,
-          opens_at: `${operationalDate}T${activity.start_time}:00Z`,
-          closes_at: `${operationalDate}T${activity.end_time}:00Z`,
-          status: 'open',
-        });
+        await supabase.from('attendance_sessions').upsert(
+          {
+            id: sessionId,
+            activity_id: activity.id,
+            operational_date: operationalDate,
+            opens_at: `${operationalDate}T${activity.start_time}:00+07:00`,
+            closes_at: `${operationalDate}T${activity.end_time}:00+07:00`,
+            status: 'closed',
+          },
+          { onConflict: 'activity_id,operational_date', ignoreDuplicates: true }
+        );
 
         for (const rec of recordsToUpsertInDb) {
           await supabase.from('attendance_records').upsert(rec);
@@ -2406,9 +2475,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         id: sessionId,
         activity_id: activity.id,
         operational_date: update.dateStr,
-        opens_at: `${update.dateStr}T${activity.start_time}:00Z`,
-        closes_at: `${update.dateStr}T${activity.end_time}:00Z`,
-        status: 'open',
+        opens_at: `${update.dateStr}T${activity.start_time}:00+07:00`,
+        closes_at: `${update.dateStr}T${activity.end_time}:00+07:00`,
+        status: 'closed',
       });
 
       let finalStatus: AttendanceStatus;
@@ -2568,7 +2637,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     if (supabase && isSupabaseConnected) {
       try {
         for (const sess of Array.from(sessionsToUpsertInDb.values())) {
-          await supabase.from('attendance_sessions').upsert(sess);
+          await supabase
+            .from('attendance_sessions')
+            .upsert(sess, { onConflict: 'activity_id,operational_date', ignoreDuplicates: true });
         }
         for (const rec of recordsToUpsertInDb) {
           await supabase.from('attendance_records').upsert(rec);

@@ -19,9 +19,9 @@ import {
 } from 'lucide-react';
 
 export default function HomePage() {
-  const { currentUser, isAuthenticated, activities, effectiveTime } = useStore();
+  const { currentUser, isAuthenticated, activities, attendanceSessions, effectiveTime } = useStore();
 
-  const activeResult = determineActiveActivity(activities, effectiveTime);
+  const activeResult = determineActiveActivity(activities, effectiveTime, attendanceSessions);
   const activeActivity = activeResult.activeActivity;
 
   const dashboardHref = isAuthenticated
