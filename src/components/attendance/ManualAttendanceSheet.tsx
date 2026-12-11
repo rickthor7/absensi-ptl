@@ -321,18 +321,8 @@ export default function ManualAttendanceSheet({
             </p>
           </div>
 
-          {/* Quick Actions: Liburkan Sesi & Set All Hadir */}
+          {/* Quick Action: Set All Hadir */}
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setShowCancelModal(true)}
-              className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-2xl bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-xs font-bold hover:bg-rose-100 transition active:scale-95 cursor-pointer shadow-xs"
-              title="Batalkan & liburkan sesi kegiatan pada tanggal ini agar tidak dihitung Alpa"
-            >
-              <CalendarOff className="w-4 h-4 text-rose-600 dark:text-rose-400" />
-              <span>Liburkan Sesi Ini</span>
-            </button>
-
             <button
               type="button"
               onClick={handleSetAllHadir}
@@ -404,17 +394,41 @@ export default function ManualAttendanceSheet({
           </div>
         </div>
 
-        {/* Live Counters */}
-        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-stone-100 dark:border-stone-800 text-xs">
-          <span
-            className={`px-3 py-1 rounded-full font-extrabold border ${
-              isSelectedSessionCurrentlyActive
-                ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
-                : 'bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-400 border-stone-200 dark:border-stone-700'
-            }`}
+        {/* Baris Status Sesi Terpilih & Tombol Liburkan Khusus Kegiatan & Tanggal Terpilih */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 rounded-2xl bg-stone-50 dark:bg-stone-800/60 border border-stone-200/80 dark:border-stone-700/70">
+          <div className="flex items-center gap-2 flex-wrap text-xs">
+            <span className="font-bold text-stone-600 dark:text-stone-300">
+              {selectedActivity?.name || 'Kegiatan'} ({selectedDate}):
+            </span>
+            <span
+              className={`px-2.5 py-0.5 rounded-full text-[11px] font-extrabold border ${
+                isSelectedSessionCurrentlyActive
+                  ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+                  : 'bg-stone-200/70 dark:bg-stone-700 text-stone-600 dark:text-stone-300 border-stone-300 dark:border-stone-600'
+              }`}
+            >
+              {isSelectedSessionCurrentlyActive ? 'Aktif / Dihitung' : 'Libur / Kosong'}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            disabled={!isSelectedSessionCurrentlyActive && existingRecordsForSession.length === 0}
+            onClick={() => setShowCancelModal(true)}
+            className="flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-xs font-bold hover:bg-rose-100 transition active:scale-95 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed shrink-0"
+            title={`Liburkan hanya ${selectedActivity?.name || 'kegiatan ini'} pada tanggal ${selectedDate}`}
           >
-            Status Sesi: {isSelectedSessionCurrentlyActive ? 'Aktif / Dihitung' : 'Libur / Kosong'}
-          </span>
+            <CalendarOff className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" />
+            <span>
+              {!isSelectedSessionCurrentlyActive && existingRecordsForSession.length === 0
+                ? 'Sudah Libur'
+                : `Liburkan ${selectedActivity?.name || 'Sesi Ini'} (${selectedDate})`}
+            </span>
+          </button>
+        </div>
+
+        {/* Live Counters */}
+        <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
           <span className="font-bold text-stone-500 mr-1">Rekap Pilihan:</span>
           <span className="px-3 py-1 rounded-full font-extrabold bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-300 border border-stone-200 dark:border-stone-700">
             Total: {stats.total} Santri
