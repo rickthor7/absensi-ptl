@@ -83,6 +83,11 @@ interface StoreContextType {
     durationMinutes?: number;
   }) => Promise<{ success: boolean; session?: AttendanceSession; message: string }>;
   closeAttendanceSession: (sessionId: string) => Promise<{ success: boolean; message: string }>;
+  cancelActivitySession: (params: {
+    activityId: string;
+    operationalDate: string;
+    reason?: string;
+  }) => Promise<{ success: boolean; removedRecords: number; removedSessions: number; message: string }>;
   auditLogs: AuditLog[];
   sppSettings: SppSettings;
   sppPayments: SppPayment[];
@@ -1571,6 +1576,110 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     return {
       success: true,
       message: `Sesi absensi "${closedSessionName}" telah resmi ditutup. ${autoAlpaRecords.length > 0 ? `${autoAlpaRecords.length} santri otomatis ditandai Alpa.` : ''}`,
+    };
+  };
+
+  // Musyrif Action: Liburkan / Batalkan Sesi Kegiatan pada Tanggal Tertentu
+  // Menghapus sesi (attendance_sessions) & seluruh catatan absen/alpa pada tanggal & kegiatan tersebut
+  // agar kegiatan dianggap LIBUR / KOSONG dan tidak membebani santri dengan Alpa.
+  const cancelActivitySession = async ({
+    activityId,
+    operationalDate,
+    reason,
+  }: {
+    activityId: string;
+    operationalDate: string;
+    reason?: string;
+  }): Promise<{ success: boolean; removedRecords: number; removedSessions: number; message: string }> => {
+    const cleanDate = operationalDate.substring(0, 10);
+    const activity = activities.find((a) => a.id === activityId);
+    const activityName = activity?.name || 'Kegiatan';
+    const targetActIds = activityId === 'act-4' ? ['act-4', 'act-8'] : [activityId];
+
+    const matchesTargetSession = (s: AttendanceSession) => {
+      if (!targetActIds.includes(s.activity_id)) return false;
+      const sDate = s.operational_date?.substring(0, 10) || (s.opens_at ? getWibDateStr(s.opens_at) : '');
+      return sDate === cleanDate;
+    };
+
+    const matchesTargetRecord = (r: AttendanceRecord) => {
+      if (!targetActIds.includes(r.activity_id)) return false;
+      const rDate = r.operational_date?.substring(0, 10) || (r.submitted_at ? getWibDateStr(r.submitted_at) : '');
+      return rDate === cleanDate || Boolean(r.session_id?.includes(cleanDate));
+    };
+
+    const removedSessionsCount = attendanceSessions.filter(matchesTargetSession).length;
+    const removedRecordsCount = attendanceRecords.filter(matchesTargetRecord).length;
+
+    setAttendanceSessions((prev) => prev.filter((s) => !matchesTargetSession(s)));
+    setAttendanceRecords((prev) => prev.filter((r) => !matchesTargetRecord(r)));
+
+    const now = new Date();
+    const auditEntry: AuditLog = {
+      id: `audit-${Date.now()}`,
+      actor_id: currentUser.id,
+      actor_name: currentUser.full_name || 'Musyrif',
+      action: 'LIBURKAN_SESI_KEGIATAN',
+      entity_type: 'attendance_session',
+      entity_id: `cancel-${cleanDate}-${activityId}`,
+      before_data: {
+        activity_id: activityId,
+        activity_name: activityName,
+        operational_date: cleanDate,
+        removed_sessions: removedSessionsCount,
+        removed_records: removedRecordsCount,
+      },
+      after_data: { status: 'libur' },
+      reason:
+        reason?.trim() ||
+        `Musyrif meliburkan sesi "${activityName}" pada tanggal ${cleanDate}. ${removedRecordsCount} catatan absensi dibersihkan agar tidak terhitung Alpa.`,
+      created_at: now.toISOString(),
+    };
+    setAuditLogs((prev) => [auditEntry, ...prev]);
+
+    const supabase = getSupabase();
+    if (supabase && isSupabaseConnected) {
+      try {
+        // Hapus attendance_records terlebih dahulu (menghindari constraint foreign key ke attendance_sessions)
+        await supabase
+          .from('attendance_records')
+          .delete()
+          .in('activity_id', targetActIds)
+          .eq('operational_date', cleanDate);
+
+        await supabase
+          .from('attendance_sessions')
+          .delete()
+          .in('activity_id', targetActIds)
+          .eq('operational_date', cleanDate);
+
+        await supabase.from('audit_logs').insert({
+          id: auditEntry.id,
+          actor_id: currentUser.id,
+          action: auditEntry.action,
+          entity_type: auditEntry.entity_type,
+          entity_id: auditEntry.entity_id,
+          before_data: auditEntry.before_data,
+          after_data: auditEntry.after_data,
+          reason: auditEntry.reason,
+          created_at: auditEntry.created_at,
+        });
+      } catch (err) {
+        console.warn('Gagal meliburkan sesi kegiatan di Supabase:', err);
+        return {
+          success: false,
+          removedRecords: removedRecordsCount,
+          removedSessions: removedSessionsCount,
+          message: 'Gagal menyinkronkan pembatalan sesi ke Supabase. Silakan coba lagi.',
+        };
+      }
+    }
+
+    return {
+      success: true,
+      removedRecords: removedRecordsCount,
+      removedSessions: removedSessionsCount,
+      message: `Sesi "${activityName}" tanggal ${cleanDate} berhasil diliburkan! (${removedSessionsCount} sesi & ${removedRecordsCount} catatan dibersihkan, seluruh santri tidak terhitung Alpa.)`,
     };
   };
 
@@ -3801,6 +3910,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         attendanceSessions,
         openAttendanceSession,
         closeAttendanceSession,
+        cancelActivitySession,
         auditLogs,
         sppSettings,
         sppPayments,

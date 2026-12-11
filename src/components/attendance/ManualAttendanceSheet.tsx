@@ -5,11 +5,13 @@ import { useStore } from '@/lib/store';
 import { Activity, AttendanceRecord, Profile } from '@/types';
 import { checkDiscrepancy } from '@/lib/store';
 import { getActivitiesForDate, formatTime24, getWibDateStr } from '@/lib/schedule';
+import { classifyAttendanceRecord, isActivitySessionActive } from '@/lib/scoring';
 import ActivitySelectDropdown from '@/components/schedule/ActivitySelectDropdown';
 import CustomSelect from '@/components/ui/CustomSelect';
 import {
   Users,
   Calendar,
+  CalendarOff,
   CheckCircle2,
   Clock,
   Search,
@@ -40,8 +42,10 @@ export default function ManualAttendanceSheet({
     activities,
     profiles,
     attendanceRecords,
+    attendanceSessions,
     effectiveTime,
     submitManualBatchAttendance,
+    cancelActivitySession,
   } = useStore();
 
   const todayStr = getWibDateStr(effectiveTime);
@@ -82,6 +86,9 @@ export default function ManualAttendanceSheet({
   const [searchQuery, setSearchQuery] = useState('');
   const [filterGroup, setFilterGroup] = useState<string>('all');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [showCancelModal, setShowCancelModal] = useState(false);
+  const [cancelReason, setCancelReason] = useState('');
+  const [isCancelling, setIsCancelling] = useState(false);
   const [feedbackMessage, setFeedbackMessage] = useState<{
     type: 'success' | 'warning' | 'error';
     text: string;
@@ -104,33 +111,7 @@ export default function ManualAttendanceSheet({
   // Helper to extract effective status from existing attendance record
   const getStatusFromRecord = (rec?: AttendanceRecord): 'hadir' | 'izin' | 'alpa' => {
     if (!rec) return 'alpa';
-    if (rec.musyrif_status === 'hadir' || rec.musyrif_status === 'izin' || rec.musyrif_status === 'alpa') {
-      return rec.musyrif_status;
-    }
-    if (
-      rec.status === 'hadir_valid' ||
-      rec.attendance_type === 'hadir' ||
-      rec.santri_status === 'hadir_valid'
-    ) {
-      return 'hadir';
-    }
-    if (
-      rec.status === 'izin_disetujui' ||
-      rec.status === 'izin_diajukan' ||
-      rec.attendance_type === 'izin' ||
-      rec.santri_status === 'izin_diajukan'
-    ) {
-      return 'izin';
-    }
-    if (
-      rec.status === 'alpa' ||
-      rec.status === 'ditolak_lokasi' ||
-      rec.status === 'izin_ditolak' ||
-      rec.attendance_type === 'alpa'
-    ) {
-      return 'alpa';
-    }
-    return 'hadir';
+    return classifyAttendanceRecord(rec);
   };
 
   // Existing records for selected activity & date
@@ -284,6 +265,43 @@ export default function ManualAttendanceSheet({
 
   const selectedActivity = activities.find((a) => a.id === selectedActivityId);
 
+  const isSelectedSessionCurrentlyActive = useMemo(() => {
+    if (!selectedActivityId || !selectedDate) return false;
+    return isActivitySessionActive(
+      selectedActivityId,
+      selectedDate.substring(0, 10),
+      attendanceRecords,
+      attendanceSessions
+    );
+  }, [selectedActivityId, selectedDate, attendanceRecords, attendanceSessions]);
+
+  const handleConfirmCancelSession = async () => {
+    if (!selectedActivityId || !selectedDate) return;
+    setIsCancelling(true);
+    setFeedbackMessage(null);
+    try {
+      const res = await cancelActivitySession({
+        activityId: selectedActivityId,
+        operationalDate: selectedDate,
+        reason: cancelReason,
+      });
+      setShowCancelModal(false);
+      setCancelReason('');
+      setFeedbackMessage({
+        type: res.success ? 'success' : 'error',
+        text: res.message,
+      });
+      if (res.success && onSaved) onSaved();
+    } catch {
+      setFeedbackMessage({
+        type: 'error',
+        text: 'Terjadi kesalahan saat meliburkan sesi kegiatan.',
+      });
+    } finally {
+      setIsCancelling(false);
+    }
+  };
+
   return (
     <div className="space-y-5">
       {/* Selector & Controls Bar */}
@@ -303,8 +321,18 @@ export default function ManualAttendanceSheet({
             </p>
           </div>
 
-          {/* Quick Action: Set All Hadir */}
+          {/* Quick Actions: Liburkan Sesi & Set All Hadir */}
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowCancelModal(true)}
+              className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-2xl bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-xs font-bold hover:bg-rose-100 transition active:scale-95 cursor-pointer shadow-xs"
+              title="Batalkan & liburkan sesi kegiatan pada tanggal ini agar tidak dihitung Alpa"
+            >
+              <CalendarOff className="w-4 h-4 text-rose-600 dark:text-rose-400" />
+              <span>Liburkan Sesi Ini</span>
+            </button>
+
             <button
               type="button"
               onClick={handleSetAllHadir}
@@ -378,6 +406,15 @@ export default function ManualAttendanceSheet({
 
         {/* Live Counters */}
         <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-stone-100 dark:border-stone-800 text-xs">
+          <span
+            className={`px-3 py-1 rounded-full font-extrabold border ${
+              isSelectedSessionCurrentlyActive
+                ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+                : 'bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-400 border-stone-200 dark:border-stone-700'
+            }`}
+          >
+            Status Sesi: {isSelectedSessionCurrentlyActive ? 'Aktif / Dihitung' : 'Libur / Kosong'}
+          </span>
           <span className="font-bold text-stone-500 mr-1">Rekap Pilihan:</span>
           <span className="px-3 py-1 rounded-full font-extrabold bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-300 border border-stone-200 dark:border-stone-700">
             Total: {stats.total} Santri
@@ -625,6 +662,87 @@ export default function ManualAttendanceSheet({
           <span>{isSubmitting ? 'Menyimpan Presensi...' : 'Simpan Presensi Musyrif'}</span>
         </button>
       </div>
+      {/* Modal Konfirmasi Liburkan Sesi */}
+      {showCancelModal && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-stone-900 rounded-3xl border border-stone-200 dark:border-stone-800 shadow-2xl max-w-md w-full p-5 sm:p-6 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-2xl bg-rose-100 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+                  <CalendarOff className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm sm:text-base font-extrabold text-stone-900 dark:text-white">
+                    Liburkan Sesi Kegiatan?
+                  </h3>
+                  <p className="text-xs text-stone-500">
+                    {selectedActivity?.name || 'Kegiatan'} •{' '}
+                    <span className="font-mono font-bold">{selectedDate}</span>
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowCancelModal(false)}
+                className="p-1.5 rounded-xl hover:bg-stone-100 dark:hover:bg-stone-800 text-stone-400 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-3.5 rounded-2xl bg-rose-50/80 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800/60 text-xs text-rose-900 dark:text-rose-200 space-y-1.5 leading-relaxed">
+              <p className="font-bold">Tindakan ini akan menghapus:</p>
+              <ul className="list-disc pl-4 space-y-0.5 text-[11px]">
+                <li>
+                  Sesi kegiatan <strong>{selectedActivity?.name}</strong> pada tanggal{' '}
+                  <strong>{selectedDate}</strong>
+                </li>
+                <li>
+                  <strong>{existingRecordsForSession.length} catatan presensi/alpa</strong> pada sesi
+                  tersebut
+                </li>
+              </ul>
+              <p className="text-[11px] pt-1">
+                Setelah diliburkan, sesi ini dianggap <strong>LIBUR / KOSONG</strong> — tidak masuk
+                total kegiatan dan tidak ada santri yang terkena Alpa.
+              </p>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-stone-700 dark:text-stone-300 mb-1">
+                Alasan (Opsional, dicatat ke Audit Log):
+              </label>
+              <input
+                type="text"
+                value={cancelReason}
+                onChange={(e) => setCancelReason(e.target.value)}
+                placeholder="Contoh: Kegiatan tidak dilaksanakan / libur pondok"
+                className="w-full text-xs px-3 py-2.5 rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-800 text-stone-900 dark:text-stone-100 outline-none focus:ring-2 focus:ring-rose-500"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={isCancelling}
+                onClick={() => setShowCancelModal(false)}
+                className="px-4 py-2 rounded-xl border border-stone-200 dark:border-stone-700 text-xs font-bold text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800 cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={isCancelling}
+                onClick={handleConfirmCancelSession}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold shadow-xs transition flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              >
+                <CalendarOff className="w-3.5 h-3.5" />
+                <span>{isCancelling ? 'Meliburkan...' : 'Ya, Liburkan Sesi Ini'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
