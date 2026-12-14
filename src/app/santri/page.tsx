@@ -35,7 +35,7 @@ import {
 import { STATUS_META } from '@/lib/constants';
 import { calculateStudentAttendanceSummary, isExcludedInitialDate } from '@/lib/scoring';
 import RaportSantriModal from '@/components/reports/RaportSantriModal';
-import PushNotificationBanner from '@/components/notifications/PushNotificationBanner';
+import DevicePermissionsCard from '@/components/notifications/DevicePermissionsCard';
 
 /* ─── Greeting Helper ─── */
 function getGreeting(date: Date): string {
@@ -541,8 +541,8 @@ export default function SantriDashboardPage() {
 
       </div>
 
-      {/* ── PUSH NOTIFICATION ACTIVATION BANNER ── */}
-      <PushNotificationBanner />
+      {/* ── IZIN AKSES PERANGKAT (LOKASI, KAMERA, NOTIFIKASI) ── */}
+      <DevicePermissionsCard />
 
       {/* ══════════════════════════════════════════════════════════════ */}
       {/* ── ROW 2: 4 QUICK NAVIGATION CARDS ── */}

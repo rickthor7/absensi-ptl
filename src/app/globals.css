@@ -168,6 +168,15 @@ html.dark ::-webkit-scrollbar-thumb:hover {
   animation: fadeIn 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+/* ──────── Native Modal Dialog Scroll Containment ──────── */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
 /* ──────── Print Styling for Raport Santri Formal PDF ──────── */
 @media print {
   @page {
