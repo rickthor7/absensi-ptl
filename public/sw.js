@@ -28,8 +28,8 @@ self.addEventListener('push', (event) => {
 
   const options = {
     body: payload.body,
-    icon: '/icon.jpg',
-    badge: '/icon.jpg',
+    icon: '/notif-icon.png',
+    badge: '/notif-badge.png',
     tag: payload.tag || 'absensi-ptl-notif',
     renotify: true,
     vibrate: [200, 100, 200],
