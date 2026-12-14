@@ -29,7 +29,7 @@ self.addEventListener('push', (event) => {
   const options = {
     body: payload.body,
     icon: '/notif-icon.png',
-    badge: '/notif-badge.png',
+    badge: '/notif-badge.png?v=2',
     tag: payload.tag || 'absensi-ptl-notif',
     renotify: true,
     vibrate: [200, 100, 200],
