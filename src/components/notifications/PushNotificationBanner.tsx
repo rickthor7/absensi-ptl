@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { Bell, BellOff, BellRing, CheckCircle2, Loader2, Share, Smartphone } from 'lucide-react';
+import { Bell, BellOff, BellRing, CheckCircle2, Loader2, Share, Smartphone, X } from 'lucide-react';
 import { useStore } from '@/lib/store';
 import {
   getCurrentPushSubscription,
@@ -13,14 +13,24 @@ import {
   unsubscribeUserFromPush,
 } from '@/lib/push';
 
-export default function PushNotificationBanner() {
-  const { currentUser } = useStore();
+const SESSION_DISMISS_KEY = 'absensi_ptl_push_prompt_dismissed';
+
+interface PushNotificationBannerProps {
+  variant?: 'banner' | 'prompt-modal';
+}
+
+export default function PushNotificationBanner({
+  variant = 'banner',
+}: PushNotificationBannerProps) {
+  const { currentUser, isAuthenticated } = useStore();
   const [supported, setSupported] = useState(false);
   const [iosNeedsInstall, setIosNeedsInstall] = useState(false);
   const [isSubscribed, setIsSubscribed] = useState(false);
   const [permissionDenied, setPermissionDenied] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [isTesting, setIsTesting] = useState(false);
+  const [dismissedModal, setDismissedModal] = useState(false);
+  const [checkedStatus, setCheckedStatus] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(
     null
   );
@@ -28,12 +38,22 @@ export default function PushNotificationBanner() {
 
   useEffect(() => {
     setMounted(true);
+
+    try {
+      if (sessionStorage.getItem(SESSION_DISMISS_KEY) === '1') {
+        setDismissedModal(true);
+      }
+    } catch {
+      // ignore sessionStorage errors
+    }
+
     const ios = isIosDevice();
     const standalone = isStandalonePwa();
 
     if (ios && !standalone) {
       setIosNeedsInstall(true);
       setSupported(false);
+      setCheckedStatus(true);
       return;
     }
 
@@ -46,35 +66,41 @@ export default function PushNotificationBanner() {
       }
       getCurrentPushSubscription().then((sub) => {
         setIsSubscribed(Boolean(sub));
+        setCheckedStatus(true);
       });
+    } else {
+      setCheckedStatus(true);
     }
   }, []);
 
-  if (!mounted) return null;
+  // Sinkronkan status antar instance (modal & banner) lewat custom event
+  useEffect(() => {
+    const onStatusChange = (e: Event) => {
+      const detail = (e as CustomEvent<{ subscribed: boolean }>).detail;
+      if (detail && typeof detail.subscribed === 'boolean') {
+        setIsSubscribed(detail.subscribed);
+      }
+    };
+    window.addEventListener('absensi-push-status-changed', onStatusChange);
+    return () => window.removeEventListener('absensi-push-status-changed', onStatusChange);
+  }, []);
 
-  // Panduan khusus iPhone yang belum Add to Home Screen
-  if (iosNeedsInstall) {
-    return (
-      <div className="rounded-2xl bg-amber-50/90 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/60 p-3.5 sm:p-4 flex items-start gap-3">
-        <div className="w-9 h-9 rounded-xl bg-amber-100 dark:bg-amber-900/50 text-amber-700 dark:text-amber-300 flex items-center justify-center shrink-0">
-          <Smartphone className="w-4 h-4" />
-        </div>
-        <div className="space-y-1 text-xs">
-          <p className="font-extrabold text-amber-900 dark:text-amber-200">
-            Aktifkan Notifikasi di iPhone (iOS)
-          </p>
-          <p className="text-amber-800/90 dark:text-amber-300/90 leading-relaxed">
-            Agar notifikasi buka sesi absen muncul di layar HP iPhone Anda, ketuk ikon{' '}
-            <Share className="w-3.5 h-3.5 inline-block mx-0.5 -mt-0.5" /> <strong>Share</strong> di
-            Safari lalu pilih <strong>Add to Home Screen</strong>, kemudian buka aplikasi dari layar
-            utama.
-          </p>
-        </div>
-      </div>
+  if (!mounted || !checkedStatus) return null;
+
+  const broadcastStatus = (subscribed: boolean) => {
+    window.dispatchEvent(
+      new CustomEvent('absensi-push-status-changed', { detail: { subscribed } })
     );
-  }
+  };
 
-  if (!supported) return null;
+  const handleDismissModal = () => {
+    setDismissedModal(true);
+    try {
+      sessionStorage.setItem(SESSION_DISMISS_KEY, '1');
+    } catch {
+      // ignore
+    }
+  };
 
   const handleSubscribe = async () => {
     setIsLoading(true);
@@ -90,6 +116,7 @@ export default function PushNotificationBanner() {
       setIsSubscribed(true);
       setPermissionDenied(false);
       setFeedback({ type: 'success', text: res.message });
+      broadcastStatus(true);
     } else {
       if (typeof Notification !== 'undefined' && Notification.permission === 'denied') {
         setPermissionDenied(true);
@@ -106,6 +133,7 @@ export default function PushNotificationBanner() {
     if (res.success) {
       setIsSubscribed(false);
       setFeedback({ type: 'success', text: res.message });
+      broadcastStatus(false);
     } else {
       setFeedback({ type: 'error', text: res.message });
     }
@@ -132,6 +160,140 @@ export default function PushNotificationBanner() {
       });
     }
   };
+
+  // ══════════════════════════════════════════════════════════════════════
+  // MODE 1: POPUP MODAL OTOMATIS SAAT MASUK WEB (JIKA NOTIF BELUM AKTIF)
+  // ══════════════════════════════════════════════════════════════════════
+  if (variant === 'prompt-modal') {
+    if (!isAuthenticated || isSubscribed || permissionDenied || dismissedModal) {
+      return null;
+    }
+    if (!supported && !iosNeedsInstall) {
+      return null;
+    }
+
+    return (
+      <div
+        role="dialog"
+        aria-modal="true"
+        className="fixed inset-0 z-[55] bg-black/55 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-200"
+      >
+        <div className="bg-white dark:bg-[#0E1713] rounded-3xl border border-stone-200 dark:border-stone-800 shadow-2xl max-w-sm w-full overflow-hidden">
+          {/* Header Gradien */}
+          <div className="bg-gradient-to-br from-[#06241B] via-[#0B3D2E] to-[#146B50] p-5 text-white relative">
+            <button
+              type="button"
+              onClick={handleDismissModal}
+              aria-label="Tutup"
+              className="absolute top-3.5 right-3.5 p-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white transition cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+
+            <div className="w-12 h-12 rounded-2xl bg-[#E0B45C]/20 border border-[#E0B45C]/40 text-[#E0B45C] flex items-center justify-center mb-3">
+              {iosNeedsInstall ? (
+                <Smartphone className="w-6 h-6" />
+              ) : (
+                <BellRing className="w-6 h-6 animate-bounce" />
+              )}
+            </div>
+
+            <h3 className="text-base font-black tracking-tight">
+              {iosNeedsInstall ? 'Pasang di Layar Utama iPhone' : 'Aktifkan Notifikasi HP?'}
+            </h3>
+            <p className="text-xs text-emerald-100/90 mt-1 leading-relaxed">
+              {iosNeedsInstall
+                ? 'Tambahkan web ini ke Layar Utama iPhone Anda agar bisa menerima notifikasi langsung.'
+                : 'Dapatkan notifikasi langsung di layar HP saat Musyrif membuka sesi absen & pengingat jadwal piket Anda — meski browser ditutup.'}
+            </p>
+          </div>
+
+          {/* Body & Action Buttons */}
+          <div className="p-5 space-y-3">
+            {iosNeedsInstall ? (
+              <div className="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 text-xs text-amber-900 dark:text-amber-200 space-y-1.5 leading-relaxed">
+                <p>
+                  1. Ketuk ikon <Share className="w-3.5 h-3.5 inline-block mx-0.5 -mt-0.5" />{' '}
+                  <strong>Share</strong> di bagian bawah Safari.
+                </p>
+                <p>
+                  2. Pilih <strong>Add to Home Screen</strong> (Tambah ke Layar Utama).
+                </p>
+                <p>3. Buka aplikasi dari ikon layar utama lalu aktifkan notifikasi.</p>
+              </div>
+            ) : (
+              <>
+                {feedback && (
+                  <p
+                    className={`text-xs font-semibold p-2.5 rounded-xl border ${
+                      feedback.type === 'success'
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                        : 'bg-rose-50 border-rose-200 text-rose-600'
+                    }`}
+                  >
+                    {feedback.text}
+                  </p>
+                )}
+
+                <button
+                  type="button"
+                  disabled={isLoading}
+                  onClick={handleSubscribe}
+                  className="w-full py-3 px-4 rounded-2xl bg-[#0D7B5F] hover:bg-[#0A664E] text-white text-xs sm:text-sm font-extrabold shadow-sm transition flex items-center justify-center gap-2 cursor-pointer active:scale-98 disabled:opacity-60"
+                >
+                  {isLoading ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Mengaktifkan...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Bell className="w-4 h-4 text-emerald-200" />
+                      <span>Ya, Aktifkan Notifikasi</span>
+                    </>
+                  )}
+                </button>
+              </>
+            )}
+
+            <button
+              type="button"
+              onClick={handleDismissModal}
+              className="w-full py-2.5 px-4 rounded-2xl bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 text-stone-600 dark:text-stone-300 text-xs font-bold transition cursor-pointer"
+            >
+              {iosNeedsInstall ? 'Mengerti' : 'Nanti Saja'}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ══════════════════════════════════════════════════════════════════════
+  // MODE 2: BANNER DI BERANDA SANTRI
+  // ══════════════════════════════════════════════════════════════════════
+  if (iosNeedsInstall) {
+    return (
+      <div className="rounded-2xl bg-amber-50/90 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/60 p-3.5 sm:p-4 flex items-start gap-3">
+        <div className="w-9 h-9 rounded-xl bg-amber-100 dark:bg-amber-900/50 text-amber-700 dark:text-amber-300 flex items-center justify-center shrink-0">
+          <Smartphone className="w-4 h-4" />
+        </div>
+        <div className="space-y-1 text-xs">
+          <p className="font-extrabold text-amber-900 dark:text-amber-200">
+            Aktifkan Notifikasi di iPhone (iOS)
+          </p>
+          <p className="text-amber-800/90 dark:text-amber-300/90 leading-relaxed">
+            Agar notifikasi buka sesi absen muncul di layar HP iPhone Anda, ketuk ikon{' '}
+            <Share className="w-3.5 h-3.5 inline-block mx-0.5 -mt-0.5" /> <strong>Share</strong> di
+            Safari lalu pilih <strong>Add to Home Screen</strong>, kemudian buka aplikasi dari layar
+            utama.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!supported) return null;
 
   return (
     <div

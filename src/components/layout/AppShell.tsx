@@ -8,6 +8,7 @@ import Navbar from './Navbar';
 import MobileNav from './MobileNav';
 import AccountSecurityModal from './AccountSecurityModal';
 import PiketReminderCard from '@/components/piket/PiketReminderCard';
+import PushNotificationBanner from '@/components/notifications/PushNotificationBanner';
 import {
   Compass,
   CheckCircle2,
@@ -598,6 +599,9 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         </div>
       )}
+
+      {/* Popup Otomatis Ajakan Aktifkan Notifikasi HP saat Santri Masuk Web (jika belum aktif) */}
+      {!isMusyrif && <PushNotificationBanner variant="prompt-modal" />}
 
       {/* Floating Popup Pengingat Piket di Atas Layar (hanya muncul jika santri punya piket yg belum dikonfirmasi) */}
       {!isMusyrif && pathname !== '/santri/piket' && <PiketReminderCard variant="popup" />}
