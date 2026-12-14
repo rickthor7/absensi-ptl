@@ -59,12 +59,24 @@ export async function subscribeUserToPush(params: {
     };
   }
 
-  const vapidPublicKey = (process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || '').trim();
+  let vapidPublicKey = (process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || '').trim();
+  if (!vapidPublicKey) {
+    try {
+      const keyRes = await fetch('/api/push/public-key', { cache: 'no-store' });
+      if (keyRes.ok) {
+        const keyData = (await keyRes.json()) as { publicKey?: string | null };
+        vapidPublicKey = (keyData.publicKey || '').trim();
+      }
+    } catch {
+      // ignore fallback fetch error
+    }
+  }
+
   if (!vapidPublicKey) {
     return {
       success: false,
       message:
-        'Notifikasi push belum dikonfigurasi di server (NEXT_PUBLIC_VAPID_PUBLIC_KEY belum diatur).',
+        'Notifikasi push belum dikonfigurasi di server (NEXT_PUBLIC_VAPID_PUBLIC_KEY belum terbaca di Production Vercel).',
     };
   }
 
