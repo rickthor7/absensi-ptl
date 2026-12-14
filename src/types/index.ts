@@ -195,3 +195,21 @@ export interface FinancialTransaction {
   spp_payment_id?: string;
   created_at: string;
 }
+
+export interface PiketReport {
+  id: string;
+  taskKey: string; // Unik per tanggal + kategori + bagian, misal: 'kebersihan-2026-12-14-KM Atas Utara'
+  dateStr: string; // YYYY-MM-DD
+  category: 'kebersihan' | 'ubudiyah';
+  bagian: string;
+  studentId: string;
+  studentName: string;
+  studentNickname?: string;
+  photoUrl?: string; // URL foto bukti kamera belakang (wajib untuk kebersihan)
+  note?: string;
+  status: 'selesai' | 'ditolak';
+  submittedAt: string;
+  reviewedBy?: string;
+  reviewedByName?: string;
+  reviewNote?: string;
+}

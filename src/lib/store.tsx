@@ -14,6 +14,7 @@ import {
   SppPayment,
   SppPaymentStatus,
   FinancialTransaction,
+  PiketReport,
 } from '@/types';
 import {
   SEED_ACTIVITIES,
@@ -89,6 +90,23 @@ interface StoreContextType {
     reason?: string;
   }) => Promise<{ success: boolean; removedRecords: number; removedSessions: number; message: string }>;
   auditLogs: AuditLog[];
+  piketReports: PiketReport[];
+  submitPiketReport: (params: {
+    taskKey: string;
+    dateStr: string;
+    category: 'kebersihan' | 'ubudiyah';
+    bagian: string;
+    photoDataUrl?: string;
+    note?: string;
+    studentOverride?: { id: string; name: string; nickname?: string };
+  }) => Promise<{ success: boolean; report?: PiketReport; message: string }>;
+  resetPiketReport: (params: {
+    taskKey: string;
+    dateStr: string;
+    category: 'kebersihan' | 'ubudiyah';
+    bagian: string;
+    reason?: string;
+  }) => Promise<{ success: boolean; message: string }>;
   sppSettings: SppSettings;
   sppPayments: SppPayment[];
   financialTransactions: FinancialTransaction[];
@@ -421,6 +439,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [attendanceRecords, setAttendanceRecords] = useState<AttendanceRecord[]>([]);
   const [attendanceSessions, setAttendanceSessions] = useState<AttendanceSession[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
+  const [piketReports, setPiketReports] = useState<PiketReport[]>([]);
   const [sppSettings, setSppSettings] = useState<SppSettings>(DEFAULT_SPP_SETTINGS);
   const [sppPayments, setSppPayments] = useState<SppPayment[]>(SEED_SPP_PAYMENTS);
   const [financialTransactions, setFinancialTransactions] = useState<FinancialTransaction[]>(SEED_FINANCIAL_TRANSACTIONS);
@@ -581,6 +600,56 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         setAuditLogs(audData as AuditLog[]);
       }
 
+      // 4b. Fetch Laporan Piket & Bukti Foto (disimpan aman di audit_logs entity_type='piket_report')
+      const { data: piketLogsData, error: piketLogsErr } = (await withTimeout(
+        supabase
+          .from('audit_logs')
+          .select('*')
+          .eq('entity_type', 'piket_report')
+          .order('created_at', { ascending: false })
+          .limit(500),
+        10000
+      )) as any;
+
+      if (!piketLogsErr && Array.isArray(piketLogsData)) {
+        const latestByKey = new Map<string, PiketReport>();
+        for (const row of piketLogsData) {
+          const taskKey = row.entity_id || row.after_data?.taskKey;
+          if (!taskKey || latestByKey.has(taskKey)) continue;
+          const after = row.after_data || {};
+          latestByKey.set(taskKey, {
+            id: row.id,
+            taskKey,
+            dateStr: after.dateStr || '',
+            category: after.category === 'ubudiyah' ? 'ubudiyah' : 'kebersihan',
+            bagian: after.bagian || '',
+            studentId: after.studentId || row.actor_id || '',
+            studentName: after.studentName || row.actor_name || 'Santri',
+            studentNickname: after.studentNickname,
+            photoUrl: after.photoUrl || undefined,
+            note: after.note || undefined,
+            status: after.status === 'ditolak' ? 'ditolak' : 'selesai',
+            submittedAt: after.submittedAt || row.created_at,
+            reviewedBy: after.reviewedBy,
+            reviewedByName: after.reviewedByName,
+            reviewNote: after.reviewNote || (after.status === 'ditolak' ? row.reason : undefined),
+          });
+        }
+        setPiketReports((prev) => {
+          const merged = new Map<string, PiketReport>();
+          prev.forEach((rep) => merged.set(rep.taskKey, rep));
+          latestByKey.forEach((rep, key) => {
+            const existing = merged.get(key);
+            if (!existing || new Date(rep.submittedAt).getTime() >= new Date(existing.submittedAt).getTime()) {
+              merged.set(key, rep);
+            }
+          });
+          return Array.from(merged.values()).sort(
+            (a, b) => new Date(b.submittedAt).getTime() - new Date(a.submittedAt).getTime()
+          );
+        });
+      }
+
       // 5. Fetch SPP Settings
       const { data: sppSetData, error: sppSetErr } = (await withTimeout(
         supabase.from('spp_settings').select('*').eq('id', 'default').maybeSingle(),
@@ -684,6 +753,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         if (data.attendanceRecords?.length) setAttendanceRecords(data.attendanceRecords);
         if (data.attendanceSessions?.length) setAttendanceSessions(data.attendanceSessions);
         if (data.auditLogs?.length) setAuditLogs(data.auditLogs);
+        if (data.piketReports?.length) setPiketReports(data.piketReports);
         if (data.sppSettings) setSppSettings(data.sppSettings);
         if (data.sppPayments?.length) setSppPayments(data.sppPayments);
         if (data.financialTransactions?.length) setFinancialTransactions(data.financialTransactions);
@@ -875,12 +945,18 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         ? { ...r, photo_path: '' }
         : r
     );
+    const compactPiketReports = piketReports.map((rep) =>
+      rep.photoUrl && rep.photoUrl.startsWith('data:image/') && rep.photoUrl.length > 2000
+        ? { ...rep, photoUrl: '' }
+        : rep
+    );
     const payload = {
       profiles,
       activities,
       attendanceRecords: compactRecords,
       attendanceSessions,
       auditLogs: auditLogs.slice(0, 100),
+      piketReports: compactPiketReports.slice(0, 300),
       sppSettings,
       sppPayments,
       financialTransactions,
@@ -908,6 +984,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     attendanceRecords,
     attendanceSessions,
     auditLogs,
+    piketReports,
     sppSettings,
     sppPayments,
     financialTransactions,
@@ -3890,6 +3967,181 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     return { success: true, message: 'Transaksi kas berhasil dihapus.' };
   };
 
+  // Kirim Laporan Piket (Khusus Kebersihan wajib melampirkan bukti foto kamera belakang)
+  const submitPiketReport = async ({
+    taskKey,
+    dateStr,
+    category,
+    bagian,
+    photoDataUrl,
+    note,
+    studentOverride,
+  }: {
+    taskKey: string;
+    dateStr: string;
+    category: 'kebersihan' | 'ubudiyah';
+    bagian: string;
+    photoDataUrl?: string;
+    note?: string;
+    studentOverride?: { id: string; name: string; nickname?: string };
+  }): Promise<{ success: boolean; report?: PiketReport; message: string }> => {
+    const isMusyrifManual = Boolean(studentOverride && currentUser.role === 'musyrif');
+    if (category === 'kebersihan' && !photoDataUrl && !isMusyrifManual) {
+      return {
+        success: false,
+        message: 'Piket kebersihan wajib melampirkan foto bukti hasil pembersihan (kamera belakang).',
+      };
+    }
+
+    const nowIso = new Date().toISOString();
+    const targetStudentId = studentOverride?.id || currentUser.id;
+    const targetStudentName = studentOverride?.name || currentUser.full_name || 'Santri';
+    const targetStudentNickname = studentOverride?.nickname || currentUser.nickname;
+
+    let publicPhotoUrl: string | undefined = undefined;
+    if (photoDataUrl) {
+      publicPhotoUrl = await uploadSelfieToStorage(photoDataUrl, `piket-${targetStudentId}`);
+    }
+
+    const reportId = `piket-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
+    const newReport: PiketReport = {
+      id: reportId,
+      taskKey,
+      dateStr,
+      category,
+      bagian,
+      studentId: targetStudentId,
+      studentName: targetStudentName,
+      studentNickname: targetStudentNickname,
+      photoUrl: publicPhotoUrl,
+      note: note?.trim() || undefined,
+      status: 'selesai',
+      submittedAt: nowIso,
+      ...(isMusyrifManual
+        ? {
+            reviewedBy: currentUser.id,
+            reviewedByName: currentUser.full_name,
+            reviewNote: 'Ditandai selesai manual oleh Musyrif',
+          }
+        : {}),
+    };
+
+    setPiketReports((prev) => {
+      const filtered = prev.filter((r) => r.taskKey !== taskKey);
+      return [newReport, ...filtered];
+    });
+
+    const auditEntry: AuditLog = {
+      id: reportId,
+      actor_id: currentUser.id,
+      actor_name: currentUser.full_name || 'Santri',
+      action:
+        category === 'kebersihan' ? 'PIKET_KEBERSIHAN_SELESAI' : 'PIKET_UBUDIYAH_SELESAI',
+      entity_type: 'piket_report',
+      entity_id: taskKey,
+      before_data: null,
+      after_data: newReport as unknown as Record<string, unknown>,
+      reason:
+        note?.trim() ||
+        `${targetStudentNickname || targetStudentName} menyelesaikan piket ${category} (${bagian}) pada ${dateStr}.`,
+      created_at: nowIso,
+    };
+    setAuditLogs((prev) => [auditEntry, ...prev]);
+
+    const supabase = getSupabase();
+    if (supabase && isSupabaseConnected) {
+      try {
+        await supabase.from('audit_logs').insert({
+          id: auditEntry.id,
+          actor_id: currentUser.id,
+          action: auditEntry.action,
+          entity_type: auditEntry.entity_type,
+          entity_id: auditEntry.entity_id,
+          before_data: null,
+          after_data: newReport,
+          reason: auditEntry.reason,
+          created_at: nowIso,
+        });
+      } catch (err) {
+        console.warn('Gagal menyinkronkan laporan piket ke Supabase:', err);
+      }
+    }
+
+    return {
+      success: true,
+      report: newReport,
+      message:
+        category === 'kebersihan'
+          ? `Alhamdulillah! Bukti foto piket ${bagian} berhasil dikirim.`
+          : `Alhamdulillah! Piket ${bagian} telah dikonfirmasi selesai.`,
+    };
+  };
+
+  // Reset / Minta Ulang Foto Piket (oleh Musyrif atau pembatalan konfirmasi)
+  const resetPiketReport = async ({
+    taskKey,
+    dateStr,
+    category,
+    bagian,
+    reason,
+  }: {
+    taskKey: string;
+    dateStr: string;
+    category: 'kebersihan' | 'ubudiyah';
+    bagian: string;
+    reason?: string;
+  }): Promise<{ success: boolean; message: string }> => {
+    const nowIso = new Date().toISOString();
+    const existing = piketReports.find((r) => r.taskKey === taskKey);
+    const resetId = `piket-reset-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
+
+    const rejectedReport: PiketReport = {
+      id: resetId,
+      taskKey,
+      dateStr,
+      category,
+      bagian,
+      studentId: existing?.studentId || currentUser.id,
+      studentName: existing?.studentName || currentUser.full_name || 'Santri',
+      studentNickname: existing?.studentNickname,
+      photoUrl: existing?.photoUrl,
+      status: 'ditolak',
+      submittedAt: nowIso,
+      reviewedBy: currentUser.id,
+      reviewedByName: currentUser.full_name || 'Musyrif',
+      reviewNote: reason?.trim() || 'Diminta ulang oleh Musyrif. Mohon kirim foto bukti baru.',
+    };
+
+    setPiketReports((prev) => {
+      const filtered = prev.filter((r) => r.taskKey !== taskKey);
+      return [rejectedReport, ...filtered];
+    });
+
+    const supabase = getSupabase();
+    if (supabase && isSupabaseConnected) {
+      try {
+        await supabase.from('audit_logs').insert({
+          id: resetId,
+          actor_id: currentUser.id,
+          action: 'PIKET_REPORT_RESET',
+          entity_type: 'piket_report',
+          entity_id: taskKey,
+          before_data: existing || null,
+          after_data: rejectedReport,
+          reason: rejectedReport.reviewNote,
+          created_at: nowIso,
+        });
+      } catch (err) {
+        console.warn('Gagal menyinkronkan reset piket ke Supabase:', err);
+      }
+    }
+
+    return {
+      success: true,
+      message: `Status piket ${bagian} telah direset. Santri diminta mengirim ulang bukti.`,
+    };
+  };
+
   return (
     <StoreContext.Provider
       value={{
@@ -3912,6 +4164,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         closeAttendanceSession,
         cancelActivitySession,
         auditLogs,
+        piketReports,
+        submitPiketReport,
+        resetPiketReport,
         sppSettings,
         sppPayments,
         financialTransactions,

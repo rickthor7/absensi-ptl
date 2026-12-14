@@ -151,6 +151,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     { href: '/musyrif/edit-presensi', label: 'Edit Presensi', icon: CheckSquare },
     { href: '/musyrif/tahfidz', label: 'Setoran Tahfidz', icon: BookOpen },
     { href: '/musyrif/edit-setoran', label: 'Edit Setoran', icon: Edit3 },
+    { href: '/musyrif/piket', label: 'Monitoring Piket', icon: ClipboardCheck },
     { href: '/musyrif/santri', label: 'Data Santri', icon: Users },
     { href: '/musyrif/keuangan', label: 'Data SPP', icon: CreditCard, badge: pendingSppCount },
     { href: '/musyrif/laporan', label: 'Laporan', icon: BarChart3 },
