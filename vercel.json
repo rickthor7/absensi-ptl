@@ -3,6 +3,30 @@
     {
       "path": "/api/cron/piket-reminder?slot=kebersihan",
       "schedule": "0 21 * * 0-4"
+    },
+    {
+      "path": "/api/cron/piket-reminder?slot=kebersihan_followup&round=1",
+      "schedule": "0 2 * * 1-5"
+    },
+    {
+      "path": "/api/cron/piket-reminder?slot=kebersihan_followup&round=2",
+      "schedule": "0 6 * * 1-5"
+    },
+    {
+      "path": "/api/cron/piket-reminder?slot=kebersihan_followup&round=3",
+      "schedule": "30 9 * * 1-5"
+    },
+    {
+      "path": "/api/cron/piket-reminder?slot=maghrib",
+      "schedule": "45 5 * * 1-5"
+    },
+    {
+      "path": "/api/cron/piket-reminder?slot=isya",
+      "schedule": "0 7 * * 1-5"
+    },
+    {
+      "path": "/api/cron/piket-reminder?slot=subuh_besok",
+      "schedule": "0 15 * * 0-4"
     }
   ]
 }

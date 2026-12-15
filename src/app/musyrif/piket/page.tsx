@@ -17,8 +17,11 @@ import {
   ZoomIn,
   ChevronLeft,
   ChevronRight,
+  BellRing,
+  Loader2,
 } from 'lucide-react';
 import { useStore } from '@/lib/store';
+import { triggerPushNotification } from '@/lib/push';
 import { formatIndonesianDate, formatTime24, getWibDateStr } from '@/lib/schedule';
 import {
   addDaysToDateStr,
@@ -55,6 +58,11 @@ export default function MusyrifPiketMonitoringPage() {
   } | null>(null);
   const [rejectReason, setRejectReason] = useState('');
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [isSendingReminder, setIsSendingReminder] = useState(false);
+  const [reminderFeedback, setReminderFeedback] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
 
   const isoDay = useMemo(() => getIsoDayFromDateStr(selectedDate), [selectedDate]);
   const isWeekend = isoDay === 6 || isoDay === 7;
@@ -147,6 +155,60 @@ export default function MusyrifPiketMonitoringPage() {
       setRejectReason('');
     } finally {
       setBusyKey(null);
+    }
+  };
+
+  const handleRemindPendingKebersihan = async () => {
+    setIsSendingReminder(true);
+    setReminderFeedback(null);
+    try {
+      const pendingItems = kebersihanList.filter((item) => {
+        const key = `kebersihan-${selectedDate}-${item.bagian}`;
+        return reportByKey.get(key)?.status !== 'selesai';
+      });
+
+      if (pendingItems.length === 0) {
+        setReminderFeedback({
+          type: 'success',
+          text: 'Semua bagian piket kebersihan sudah selesai.',
+        });
+        return;
+      }
+
+      let totalSent = 0;
+      let totalTargetSantri = 0;
+
+      for (const item of pendingItems) {
+        for (const nick of item.nicknames) {
+          const matched = santriProfiles.find((p) => matchesStudentNickname(nick, p));
+          if (!matched?.id) continue;
+          totalTargetSantri++;
+          const res = await triggerPushNotification({
+            title: `Pengingat Piket Kebersihan: ${item.bagian}`,
+            message: `Assalamu'alaikum ${nick}, Musyrif mengingatkan piket kebersihan ${item.bagian} hari ini belum ada bukti foto selesai. Mohon segera dikerjakan ya!`,
+            url: '/santri',
+            tag: `piket-manual-remind-${selectedDate}-${item.bagian}-${Date.now()}`,
+            targetUserId: matched.id,
+          });
+          if (res.success && (res.sent || 0) > 0) {
+            totalSent += res.sent || 0;
+          }
+        }
+      }
+
+      if (totalSent > 0) {
+        setReminderFeedback({
+          type: 'success',
+          text: `Notifikasi pengingat terkirim ke ${totalSent} perangkat santri yang belum piket.`,
+        });
+      } else {
+        setReminderFeedback({
+          type: 'error',
+          text: `Terdapat ${totalTargetSantri} santri belum piket, namun belum ada yang mengaktifkan notifikasi HP.`,
+        });
+      }
+    } finally {
+      setIsSendingReminder(false);
     }
   };
 
@@ -288,9 +350,9 @@ export default function MusyrifPiketMonitoringPage() {
         <div className="space-y-6">
           {/* ── BAGIAN 1: MONITORING PIKET KEBERSIHAN + BUKTI FOTO ── */}
           <div className="bg-white dark:bg-[#0E1713] rounded-3xl border border-stone-200/80 dark:border-stone-800 p-5 sm:p-6 shadow-xs space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-stone-100 dark:border-stone-800">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-stone-100 dark:border-stone-800">
               <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-sky-50 dark:bg-sky-950/50 text-sky-600 dark:text-sky-400 flex items-center justify-center">
+                <div className="w-9 h-9 rounded-xl bg-sky-50 dark:bg-sky-950/50 text-sky-600 dark:text-sky-400 flex items-center justify-center shrink-0">
                   <Sparkles className="w-5 h-5" />
                 </div>
                 <div>
@@ -298,11 +360,39 @@ export default function MusyrifPiketMonitoringPage() {
                     Monitoring Piket Kebersihan &amp; Bukti Foto
                   </h2>
                   <p className="text-[11px] text-stone-500">
-                    Klik foto bukti untuk memperbesar. Musyrif dapat meminta santri foto ulang jika area belum bersih.
+                    Pengingat otomatis terkirim pukul 04:00, 09:00, 13:00, &amp; 16:30 WIB bagi yang belum selesai.
                   </p>
                 </div>
               </div>
+
+              {selectedDate === todayStr && stats.pendingKebersihan > 0 && (
+                <button
+                  type="button"
+                  disabled={isSendingReminder}
+                  onClick={() => void handleRemindPendingKebersihan()}
+                  className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-extrabold shadow-xs transition flex items-center justify-center gap-1.5 shrink-0 cursor-pointer active:scale-95 disabled:opacity-60"
+                >
+                  {isSendingReminder ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <BellRing className="w-3.5 h-3.5" />
+                  )}
+                  <span>Ingatkan Belum Piket ({stats.pendingKebersihan})</span>
+                </button>
+              )}
             </div>
+
+            {reminderFeedback && (
+              <div
+                className={`px-3.5 py-2 rounded-xl text-xs font-semibold border ${
+                  reminderFeedback.type === 'success'
+                    ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-300'
+                    : 'bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800/60 text-amber-800 dark:text-amber-300'
+                }`}
+              >
+                {reminderFeedback.text}
+              </div>
+            )}
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {kebersihanList.map((item) => {

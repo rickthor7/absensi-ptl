@@ -10,14 +10,35 @@ import {
 } from '@/lib/piket';
 import { Profile } from '@/types';
 
-type ReminderSlot = 'kebersihan' | 'maghrib' | 'isya' | 'subuh_besok';
+type ReminderSlot = 'kebersihan' | 'kebersihan_followup' | 'maghrib' | 'isya' | 'subuh_besok';
 
 function detectSlotFromWibHour(hour: number): ReminderSlot | null {
   if (hour >= 3 && hour <= 5) return 'kebersihan';
+  if (hour >= 8 && hour <= 11) return 'kebersihan_followup';
   if (hour >= 12 && hour <= 13) return 'maghrib';
   if (hour >= 14 && hour <= 15) return 'isya';
+  if (hour >= 16 && hour <= 19) return 'kebersihan_followup';
   if (hour >= 21 && hour <= 23) return 'subuh_besok';
   return null;
+}
+
+function getFollowupCopy(nick: string, bagian: string, round: string, wibHour: number) {
+  if (round === '3' || wibHour >= 16) {
+    return {
+      title: `Pengingat Sore — Piket Belum Selesai: ${bagian}`,
+      body: `Assalamu'alaikum ${nick}, piket kebersihan ${bagian} hari ini belum ada foto bukti selesai. Mohon segera diselesaikan sebelum malam ya!`,
+    };
+  }
+  if (round === '2' || wibHour >= 12) {
+    return {
+      title: `Pengingat Siang — Piket Kebersihan: ${bagian}`,
+      body: `Assalamu'alaikum ${nick}, piket kebersihan ${bagian} hari ini belum tercatat selesai. Segera kerjakan & kirim foto bukti ya!`,
+    };
+  }
+  return {
+    title: `Pengingat Piket Kebersihan: ${bagian}`,
+    body: `Assalamu'alaikum ${nick}, piket kebersihan ${bagian} hari ini belum melampirkan foto bukti. Jangan lupa dikerjakan & konfirmasi ya!`,
+  };
 }
 
 export async function GET(req: NextRequest) {
@@ -70,6 +91,7 @@ export async function GET(req: NextRequest) {
     const wibTime = getWibTimeParts(now);
 
     const requestedSlot = req.nextUrl.searchParams.get('slot') as ReminderSlot | null;
+    const roundParam = req.nextUrl.searchParams.get('round') || '';
     const activeSlot = requestedSlot || detectSlotFromWibHour(wibTime.hours);
 
     if (!activeSlot) {
@@ -80,25 +102,72 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    // Kumpulkan daftar target (nickname + pesan notif) sesuai slot
-    const targets: Array<{ nickname: string; title: string; body: string; url: string; tag: string }> = [];
+    // Ambil status laporan piket terbaru dari audit_logs agar santri yang SUDAH selesai piket
+    // TIDAK dikirimi notifikasi pengingat lagi (termasuk rekan piket Sampah jika 1 orang sudah foto bukti)
+    const [{ data: profilesData }, { data: subsData }, { data: piketLogsData }] = await Promise.all([
+      supabase.from('profiles').select('id, full_name, nickname, role').eq('role', 'santri'),
+      supabase.from('push_subscriptions').select('*'),
+      supabase
+        .from('audit_logs')
+        .select('entity_id, after_data, created_at')
+        .eq('entity_type', 'piket_report')
+        .order('created_at', { ascending: false })
+        .limit(200),
+    ]);
 
-    if (activeSlot === 'kebersihan') {
+    const latestStatusByTaskKey = new Map<string, string>();
+    for (const row of (piketLogsData || []) as Array<{
+      entity_id?: string;
+      after_data?: { taskKey?: string; status?: string } | null;
+    }>) {
+      const taskKey = row.entity_id || row.after_data?.taskKey;
+      if (!taskKey || latestStatusByTaskKey.has(taskKey)) continue;
+      latestStatusByTaskKey.set(taskKey, row.after_data?.status || 'selesai');
+    }
+
+    // Kumpulkan daftar target (nickname + pesan notif) sesuai slot, melewati tugas yang sudah 'selesai'
+    const targets: Array<{ nickname: string; title: string; body: string; url: string; tag: string }> = [];
+    let skippedCompletedTasks = 0;
+
+    if (activeSlot === 'kebersihan' || activeSlot === 'kebersihan_followup') {
       const list = getKebersihanForDate(todayStr);
       for (const item of list) {
+        const taskKey = `kebersihan-${todayStr}-${item.bagian}`;
+        const latestStatus = latestStatusByTaskKey.get(taskKey);
+        if (latestStatus === 'selesai') {
+          skippedCompletedTasks++;
+          continue;
+        }
+
         for (const nick of item.nicknames) {
-          targets.push({
-            nickname: nick,
-            title: `Pengingat Piket Kebersihan: ${item.bagian}`,
-            body: `Assalamu'alaikum ${nick}, hari ini jadwal piket kebersihan Anda (${item.bagian}). Ketuk untuk konfirmasi setelah selesai.`,
-            url: '/santri',
-            tag: `piket-kebersihan-${todayStr}-${item.bagian}`,
-          });
+          if (activeSlot === 'kebersihan') {
+            targets.push({
+              nickname: nick,
+              title: `Pengingat Piket Kebersihan: ${item.bagian}`,
+              body: `Assalamu'alaikum ${nick}, hari ini jadwal piket kebersihan Anda (${item.bagian}). Ketuk untuk kirim foto bukti setelah selesai.`,
+              url: '/santri',
+              tag: `piket-kebersihan-${todayStr}-${item.bagian}`,
+            });
+          } else {
+            const copy = getFollowupCopy(nick, item.bagian, roundParam, wibTime.hours);
+            targets.push({
+              nickname: nick,
+              title: copy.title,
+              body: copy.body,
+              url: '/santri',
+              tag: `piket-kebersihan-followup-${roundParam || wibTime.hours}-${todayStr}-${item.bagian}`,
+            });
+          }
         }
       }
     } else if (activeSlot === 'maghrib' || activeSlot === 'isya') {
       const list = getUbudiyahForDate(todayStr).filter((u) => u.slot === activeSlot);
       for (const item of list) {
+        const taskKey = `ubudiyah-${todayStr}-${item.bagian}`;
+        if (latestStatusByTaskKey.get(taskKey) === 'selesai') {
+          skippedCompletedTasks++;
+          continue;
+        }
         targets.push({
           nickname: item.nickname,
           title: `Pengingat Piket Ubudiyah: ${item.bagian}`,
@@ -111,6 +180,11 @@ export async function GET(req: NextRequest) {
       const tomorrowStr = addDaysToDateStr(todayStr, 1);
       const list = getUbudiyahForDate(tomorrowStr).filter((u) => u.slot === 'subuh');
       for (const item of list) {
+        const taskKey = `ubudiyah-${tomorrowStr}-${item.bagian}`;
+        if (latestStatusByTaskKey.get(taskKey) === 'selesai') {
+          skippedCompletedTasks++;
+          continue;
+        }
         targets.push({
           nickname: item.nickname,
           title: `Persiapan Besok Subuh: ${item.bagian}`,
@@ -125,15 +199,15 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({
         success: true,
         slot: activeSlot,
+        date: todayStr,
+        skippedCompletedTasks,
         sent: 0,
-        message: 'Tidak ada jadwal piket pada hari/slot ini (Sabtu/Ahad libur).',
+        message:
+          skippedCompletedTasks > 0
+            ? 'Alhamdulillah, seluruh piket pada slot ini sudah selesai dikerjakan.'
+            : 'Tidak ada jadwal piket pada hari/slot ini (Sabtu/Ahad libur).',
       });
     }
-
-    const [{ data: profilesData }, { data: subsData }] = await Promise.all([
-      supabase.from('profiles').select('id, full_name, nickname, role').eq('role', 'santri'),
-      supabase.from('push_subscriptions').select('*'),
-    ]);
 
     const santriProfiles = (profilesData || []) as Partial<Profile>[];
     const subscriptions = (subsData || []) as Array<{
@@ -187,8 +261,10 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({
       success: true,
       slot: activeSlot,
+      round: roundParam || undefined,
       date: todayStr,
       targetsCount: targets.length,
+      skippedCompletedTasks,
       sent,
       failed,
     });
