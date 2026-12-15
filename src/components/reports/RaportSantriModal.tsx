@@ -8,6 +8,7 @@ import {
   isActivitySessionOpen,
   isExcludedInitialDate,
   classifyAttendanceRecord,
+  pickBestAttendanceRecord,
 } from '@/lib/scoring';
 import { Activity, Profile } from '@/types';
 import { getWibDateStr, getWibTimeParts } from '@/lib/schedule';
@@ -289,15 +290,17 @@ export default function RaportSantriModal({
           return;
         }
 
-        // Cari catatan presensi santri yang cocok untuk kolom ini pada tanggal ini:
-        const rec = studentRecords.find((r) => {
-          if (r.operational_date !== dateStr) return false;
-          if (r.activity_id === act.id) return true;
-          const rAct = activityById.get(r.activity_id);
-          if (rAct && col.activityCodes.includes(rAct.code)) return true;
-          if (col.activityCodes.some((c) => r.session_id?.toLowerCase().includes(c.toLowerCase()))) return true;
-          return false;
-        });
+        // Cari catatan presensi santri yang cocok untuk kolom ini pada tanggal ini (prioritaskan Hadir/Izin di atas auto-alpa):
+        const rec = pickBestAttendanceRecord(
+          studentRecords.filter((r) => {
+            if (r.operational_date?.substring(0, 10) !== dateStr) return false;
+            if (r.activity_id === act.id) return true;
+            const rAct = activityById.get(r.activity_id);
+            if (rAct && col.activityCodes.includes(rAct.code)) return true;
+            if (col.activityCodes.some((c) => r.session_id?.toLowerCase().includes(c.toLowerCase()))) return true;
+            return false;
+          })
+        );
 
         if (rec) {
           const cat = classifyAttendanceRecord(rec);

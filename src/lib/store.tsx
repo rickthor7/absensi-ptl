@@ -53,6 +53,7 @@ interface StoreContextType {
   setCurrentUser: (user: Profile) => void;
   isAuthenticated: boolean;
   isLoadingAuth: boolean;
+  isSyncingData: boolean;
   isSupabaseConnected: boolean;
   supabaseStatusMessage: string;
   login: (
@@ -445,16 +446,22 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [financialTransactions, setFinancialTransactions] = useState<FinancialTransaction[]>(SEED_FINANCIAL_TRANSACTIONS);
   const [theme, setThemeState] = useState<'light' | 'dark'>('light');
   const [isLoaded, setIsLoaded] = useState(false);
+  const [isSyncingData, setIsSyncingData] = useState(true);
 
   // Sync Supabase Database Tables into State
   const syncSupabaseData = useCallback(async () => {
     const supabase = getSupabase();
-    if (!supabase) return;
+    if (!supabase) {
+      setIsSyncingData(false);
+      return;
+    }
+
+    setIsSyncingData(true);
 
     // Helper: Timeout terpisah per query agar tidak saling memakan waktu
     const withTimeout = <T,>(
       promise: PromiseLike<T>,
-      ms = 15000
+      ms = 20000
     ): Promise<T | { data: null; error: { message: string } }> =>
       Promise.race([
         Promise.resolve(promise),
@@ -463,34 +470,60 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         ),
       ]);
 
-    // Helper: Fetch seluruh baris dengan pagination per 1000 baris (melewati batas default Supabase)
+    // Helper: Fetch seluruh baris dengan pagination deterministik (.order('id') tie-breaker) + retry otomatis.
+    // PENTING: Jika salah satu halaman gagal setelah retry, kembalikan error (JANGAN kembalikan data setengah jadi
+    // agar kegiatan lama tidak pernah muncul merah/Alpa palsu).
     const fetchAllPaginated = async (
       table: string,
       orderCol: string,
       ascending = false,
-      maxPages = 20
+      maxPages = 30,
+      pageSize = 500
     ): Promise<{ data: any[] | null; error: any }> => {
-      const PAGE_SIZE = 1000;
+      const seenIds = new Set<string>();
       const allRows: any[] = [];
 
       for (let page = 0; page < maxPages; page++) {
-        const from = page * PAGE_SIZE;
-        const to = from + PAGE_SIZE - 1;
-        const res = (await withTimeout(
-          supabase
-            .from(table)
-            .select('*')
-            .order(orderCol, { ascending })
-            .range(from, to),
-          15000
-        )) as any;
+        const from = page * pageSize;
+        const to = from + pageSize - 1;
+        let res: any = null;
+        let lastErr: any = null;
 
-        if (res.error) {
-          return allRows.length > 0 ? { data: allRows, error: null } : { data: null, error: res.error };
+        for (let attempt = 0; attempt < 3; attempt++) {
+          res = (await withTimeout(
+            supabase
+              .from(table)
+              .select('*')
+              .order(orderCol, { ascending })
+              .order('id', { ascending: true })
+              .range(from, to),
+            20000
+          )) as any;
+
+          if (!res?.error) {
+            lastErr = null;
+            break;
+          }
+          lastErr = res.error;
+          if (attempt < 2) {
+            await new Promise((r) => setTimeout(r, 600 * (attempt + 1)));
+          }
         }
-        const batch = res.data || [];
-        allRows.push(...batch);
-        if (batch.length < PAGE_SIZE) {
+
+        if (lastErr) {
+          console.warn(`fetchAllPaginated(${table}) gagal di halaman ${page + 1}:`, lastErr);
+          return { data: null, error: lastErr };
+        }
+
+        const batch = res?.data || [];
+        for (const row of batch) {
+          const rowId = row?.id ? String(row.id) : `${page}-${allRows.length}`;
+          if (!seenIds.has(rowId)) {
+            seenIds.add(rowId);
+            allRows.push(row);
+          }
+        }
+        if (batch.length < pageSize) {
           break;
         }
       }
@@ -499,11 +532,20 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     };
 
     try {
-      // 1. Fetch Activities
-      const { data: actData, error: actErr } = (await withTimeout(
-        supabase.from('activities').select('*').order('start_time', { ascending: true }),
-        10000
-      )) as any;
+      // 1 & 2. Fetch Activities & Profiles secara paralel
+      const [actRes, profRes] = await Promise.all([
+        withTimeout(
+          supabase.from('activities').select('*').order('start_time', { ascending: true }),
+          12000
+        ) as Promise<any>,
+        withTimeout(
+          supabase.from('profiles').select('*').order('full_name', { ascending: true }),
+          12000
+        ) as Promise<any>,
+      ]);
+
+      const { data: actData, error: actErr } = actRes;
+      const { data: profData, error: profErr } = profRes;
 
       const consolidatedActs =
         !actErr && actData && actData.length > 0
@@ -514,12 +556,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         setActivities(consolidatedActs);
       }
 
-      // 2. Fetch Profiles
-      const { data: profData, error: profErr } = (await withTimeout(
-        supabase.from('profiles').select('*').order('full_name', { ascending: true }),
-        10000
-      )) as any;
-
       if (!profErr && profData && profData.length > 0) {
         setProfiles(profData as Profile[]);
       }
@@ -527,38 +563,108 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       const availableProfiles = (profData && profData.length > 0 ? profData : []) as Profile[];
       const availableActs = consolidatedActs;
 
-      // 3. Fetch Attendance Records (Ambil SEMUA data dengan pagination agar riwayat tidak terpotong)
-      const { data: recData, error: recErr } = await fetchAllPaginated(
-        'attendance_records',
-        'submitted_at',
-        false,
-        20
-      );
+      // 3. Fetch Attendance Sessions & Attendance Records SECARA PARALEL
+      // agar sesi & catatan selalu diperbarui bersamaan (mencegah tampilan merah palsu pada kegiatan lama)
+      const [sessRes, recRes] = await Promise.all([
+        fetchAllPaginated('attendance_sessions', 'opens_at', false, 15, 500),
+        fetchAllPaginated('attendance_records', 'submitted_at', false, 40, 500),
+      ]);
+
+      const { data: sessData, error: sessErr } = sessRes;
+      const { data: recData, error: recErr } = recRes;
+
+      let hydratedSessions: AttendanceSession[] | null = null;
+      const sessionLookupMap = new Map<string, { activity_id: string; operational_date?: string }>();
+
+      if (!sessErr && sessData) {
+        hydratedSessions = (sessData as any[]).map((s) => {
+          const normalizedSessActId = s.activity_id === 'act-8' ? 'act-4' : s.activity_id;
+          const act =
+            availableActs.find((a) => a.id === normalizedSessActId) ||
+            SEED_ACTIVITIES.find((a) => a.id === normalizedSessActId);
+          const opens = new Date(s.opens_at).getTime();
+          const closes = new Date(s.closes_at).getTime();
+          const dur = Math.round((closes - opens) / 60000) || 60;
+          const validStoredName =
+            s.activity_name && s.activity_name !== 'Kegiatan' ? s.activity_name : '';
+
+          if (s.id && normalizedSessActId) {
+            sessionLookupMap.set(s.id, {
+              activity_id: normalizedSessActId,
+              operational_date: s.operational_date?.substring(0, 10),
+            });
+          }
+
+          return {
+            ...s,
+            activity_id: normalizedSessActId,
+            activity_name:
+              normalizedSessActId === 'act-4'
+                ? 'Ngaji Kitab'
+                : act?.name || validStoredName || 'Kegiatan Pondok',
+            activity_code: act?.code || s.activity_code || 'KEGIATAN',
+            duration_minutes: s.duration_minutes || dur,
+          };
+        });
+      }
 
       if (!recErr && recData) {
+        // Urutkan kegiatan berdasarkan panjang code/id menurun agar pencocokan substring (misal setoran_pagi) selalu presisi
+        const actsForSessionMatch = [...availableActs].sort(
+          (a, b) => (b.code?.length || 0) - (a.code?.length || 0)
+        );
+
         const mappedRecords: AttendanceRecord[] = (recData as any[]).map((r) => {
           const student = availableProfiles.find((p) => p.id === r.student_id);
+          const linkedSession = r.session_id ? sessionLookupMap.get(r.session_id) : undefined;
+          const rawSessionIdLower = (r.session_id || '').toLowerCase();
+
           // Normalisasi act-8 (Kitab Kuning lama) -> act-4 (Ngaji Kitab gabungan)
-          const normalizedRawActId = r.activity_id === 'act-8' ? 'act-4' : r.activity_id;
+          let normalizedRawActId =
+            r.activity_id === 'act-8'
+              ? 'act-4'
+              : r.activity_id || linkedSession?.activity_id;
+
           let act = availableActs.find((a) => a.id === normalizedRawActId);
-          if (!act && r.session_id) {
-            act = availableActs.find((a) => r.session_id.toLowerCase().includes(a.code.toLowerCase()));
+          if (!act && rawSessionIdLower) {
+            // Cek kecocokan terhadap id (misal sess-2026-12-10-act-5 / -act-8) dan code (misal -maghrib / -madin / -kitab_kuning)
+            if (rawSessionIdLower.endsWith('-act-8') || rawSessionIdLower.includes('madin') || rawSessionIdLower.includes('kitab')) {
+              act = availableActs.find((a) => a.id === 'act-4');
+              normalizedRawActId = 'act-4';
+            } else {
+              act =
+                actsForSessionMatch.find(
+                  (a) =>
+                    rawSessionIdLower.endsWith(`-${a.id.toLowerCase()}`) ||
+                    rawSessionIdLower.includes(a.code.toLowerCase())
+                ) ||
+                SEED_ACTIVITIES.find(
+                  (a) =>
+                    rawSessionIdLower.endsWith(`-${a.id.toLowerCase()}`) ||
+                    rawSessionIdLower.includes(a.code.toLowerCase())
+                );
+            }
           }
+
           const actId =
             normalizedRawActId ||
             act?.id ||
-            (r.session_id?.includes('setoran_pagi')
+            (rawSessionIdLower.includes('setoran_pagi')
               ? 'act-3'
-              : r.session_id?.includes('setoran_malam')
+              : rawSessionIdLower.includes('setoran_malam')
                 ? 'act-7'
                 : undefined);
 
           const dateMatch = r.session_id?.match(/sess-(\d{4}-\d{2}-\d{2})/);
           const rawOpDate =
             r.operational_date ||
+            linkedSession?.operational_date ||
             dateMatch?.[1] ||
             getWibDateStr(r.submitted_at);
-          const opDate = typeof rawOpDate === 'string' ? rawOpDate.substring(0, 10) : getWibDateStr(r.submitted_at);
+          const opDate =
+            typeof rawOpDate === 'string'
+              ? rawOpDate.substring(0, 10)
+              : getWibDateStr(r.submitted_at);
 
           return {
             ...r,
@@ -566,28 +672,43 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             student_name: r.student_name || student?.full_name || 'Santri',
             student_number: r.student_number || student?.student_number,
             group_name: r.group_name || student?.group_name,
-            activity_name: actId === 'act-4' ? 'Ngaji Kitab' : r.activity_name || act?.name || 'Kegiatan Pondok',
+            activity_name:
+              actId === 'act-4' ? 'Ngaji Kitab' : r.activity_name || act?.name || 'Kegiatan Pondok',
             operational_date: opDate,
           };
         });
 
-        // Merge Supabase records with local store state so locally updated records are never wiped out
+        // Gunakan data lengkap Supabase sebagai sumber kebenaran utama,
+        // sambil mempertahankan record lokal yang BARU dikirim (< 60 detik) jika belum sempat masuk ke hasil query.
+        // Record att-alpa lama di cache lokal yang sudah tidak ada di Supabase tidak dipertahankan.
+        const nowMs = Date.now();
         setAttendanceRecords((prev) => {
           const map = new Map<string, AttendanceRecord>();
-          prev.forEach((rec) => map.set(rec.id, rec));
           mappedRecords.forEach((rec) => {
-            const existing = map.get(rec.id);
-            // If local record has musyrif_status or newer review/verification, preserve local
-            if (existing && existing.musyrif_status && !rec.musyrif_status) {
-              map.set(rec.id, { ...rec, ...existing });
-            } else {
-              map.set(rec.id, rec);
+            map.set(rec.id, rec);
+          });
+          prev.forEach((localRec) => {
+            if (map.has(localRec.id)) return;
+            const isAutoAlpa =
+              localRec.id.startsWith('att-alpa-') ||
+              localRec.review_note?.includes('Otomatis Alpa') ||
+              (localRec.status === 'alpa' && localRec.santri_status === 'belum_absen');
+            if (isAutoAlpa) return;
+            const submittedMs = new Date(localRec.submitted_at).getTime();
+            if (!isNaN(submittedMs) && nowMs - submittedMs < 60000) {
+              map.set(localRec.id, localRec);
             }
           });
           return Array.from(map.values()).sort(
             (a, b) => new Date(b.submitted_at).getTime() - new Date(a.submitted_at).getTime()
           );
         });
+      }
+
+      // Hanya perbarui attendanceSessions jika fetch sessions berhasil DAN attendance_records juga lengkap (!recErr)
+      // agar sesi tidak pernah mendahului record absen dan memicu titik merah palsu
+      if (hydratedSessions && !recErr) {
+        setAttendanceSessions(hydratedSessions);
       }
 
       // 4. Fetch Audit Logs
@@ -680,41 +801,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       if (!finErr && finData) {
         setFinancialTransactions(finData as FinancialTransaction[]);
       }
-
-      // 8. Fetch Attendance Sessions (Ambil SEMUA sesi dengan pagination agar rekap bulanan akurat)
-      const { data: sessData, error: sessErr } = await fetchAllPaginated(
-        'attendance_sessions',
-        'opens_at',
-        false,
-        10
-      );
-      if (!sessErr && sessData) {
-        // Enforce activity_name, activity_code, duration_minutes from activities
-        const hydrated = (sessData as any[]).map((s) => {
-          const normalizedSessActId = s.activity_id === 'act-8' ? 'act-4' : s.activity_id;
-          const act =
-            availableActs.find((a) => a.id === normalizedSessActId) ||
-            SEED_ACTIVITIES.find((a) => a.id === normalizedSessActId);
-          const opens = new Date(s.opens_at).getTime();
-          const closes = new Date(s.closes_at).getTime();
-          const dur = Math.round((closes - opens) / 60000) || 60;
-          const validStoredName =
-            s.activity_name && s.activity_name !== 'Kegiatan' ? s.activity_name : '';
-          return {
-            ...s,
-            activity_id: normalizedSessActId,
-            activity_name:
-              normalizedSessActId === 'act-4'
-                ? 'Ngaji Kitab'
-                : act?.name || validStoredName || 'Kegiatan Pondok',
-            activity_code: act?.code || s.activity_code || 'KEGIATAN',
-            duration_minutes: s.duration_minutes || dur,
-          };
-        });
-        setAttendanceSessions(hydrated as AttendanceSession[]);
-      }
     } catch (err) {
       console.warn('Error syncing data from Supabase:', err);
+    } finally {
+      setIsSyncingData(false);
     }
   }, []);
 
@@ -750,8 +840,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         if (data.activities?.length) {
           setActivities(consolidateActivities(data.activities as Activity[]));
         }
-        if (data.attendanceRecords?.length) setAttendanceRecords(data.attendanceRecords);
-        if (data.attendanceSessions?.length) setAttendanceSessions(data.attendanceSessions);
+        // Jangan muat cache absen yang terpotong (versi lama 500 baris) agar tidak memunculkan merah palsu sebelum sync selesai
+        const isTruncatedCache = Boolean(data.isTruncatedRecords) || data.attendanceRecords?.length === 500;
+        if (!isTruncatedCache) {
+          if (data.attendanceRecords?.length) setAttendanceRecords(data.attendanceRecords);
+          if (data.attendanceSessions?.length) setAttendanceSessions(data.attendanceSessions);
+        }
         if (data.auditLogs?.length) setAuditLogs(data.auditLogs);
         if (data.piketReports?.length) setPiketReports(data.piketReports);
         if (data.sppSettings) setSppSettings(data.sppSettings);
@@ -880,6 +974,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         console.warn('initAuth caught error:', err);
       } finally {
         setIsLoadingAuth(false);
+        setIsSyncingData(false);
         setIsLoaded(true);
       }
     };
@@ -940,13 +1035,16 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   // Save changes to localStorage for offline fallback (aman terhadap kuota 5MB browser)
   useEffect(() => {
     if (!isLoaded) return;
-    const compactRecords = attendanceRecords.map((r) =>
-      r.photo_path && r.photo_path.startsWith('data:image/') && r.photo_path.length > 2000
-        ? { ...r, photo_path: '' }
-        : r
-    );
+    const compactRecords = attendanceRecords.map((r) => ({
+      ...r,
+      photo_path:
+        r.photo_path && r.photo_path.startsWith('data:image/') && r.photo_path.length > 400
+          ? ''
+          : r.photo_path,
+      audit_corrections: undefined,
+    }));
     const compactPiketReports = piketReports.map((rep) =>
-      rep.photoUrl && rep.photoUrl.startsWith('data:image/') && rep.photoUrl.length > 2000
+      rep.photoUrl && rep.photoUrl.startsWith('data:image/') && rep.photoUrl.length > 400
         ? { ...rep, photoUrl: '' }
         : rep
     );
@@ -955,8 +1053,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       activities,
       attendanceRecords: compactRecords,
       attendanceSessions,
-      auditLogs: auditLogs.slice(0, 100),
-      piketReports: compactPiketReports.slice(0, 300),
+      auditLogs: auditLogs.slice(0, 60),
+      piketReports: compactPiketReports.slice(0, 200),
       sppSettings,
       sppPayments,
       financialTransactions,
@@ -964,14 +1062,16 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
     } catch {
-      // Fallback jika kuota localStorage penuh: simpan 500 record terbaru saja untuk cache offline
+      // PENTING: Jangan pernah menyimpan attendanceRecords terpotong bersama attendanceSessions penuh
+      // karena akan membuat kegiatan lama terlihat merah/Alpa palsu saat dibuka sebelum sync selesai!
       try {
         localStorage.setItem(
           STORAGE_KEY,
           JSON.stringify({
-            ...payload,
-            attendanceRecords: compactRecords.slice(0, 500),
-            auditLogs: [],
+            profiles,
+            activities,
+            sppSettings,
+            isTruncatedRecords: true,
           })
         );
       } catch (e) {
@@ -1522,28 +1622,43 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     // Ambil daftar student_id yang SUDAH absen dari Supabase terlebih dahulu agar tidak salah tandai Alpa
     const supabase = getSupabase();
     const remoteRecordedStudentIds = new Set<string>();
+    let remoteCheckFailed = false;
     if (supabase && isSupabaseConnected && targetSession) {
       try {
         const sessionDate = targetSession.operational_date?.substring(0, 10);
-        const { data: existingRemote } = await supabase
-          .from('attendance_records')
-          .select('student_id')
-          .eq('activity_id', targetSession.activity_id)
-          .eq('operational_date', sessionDate || '');
+        const targetActIds =
+          targetSession.activity_id === 'act-4' ? ['act-4', 'act-8'] : [targetSession.activity_id];
 
-        if (existingRemote) {
-          existingRemote.forEach((row: { student_id?: string }) => {
+        const [byActRes, bySessRes] = await Promise.all([
+          supabase
+            .from('attendance_records')
+            .select('student_id, status, id, santri_status')
+            .in('activity_id', targetActIds)
+            .eq('operational_date', sessionDate || ''),
+          supabase
+            .from('attendance_records')
+            .select('student_id, status, id, santri_status')
+            .eq('session_id', sessionId),
+        ]);
+
+        if (byActRes.error && bySessRes.error) {
+          remoteCheckFailed = true;
+        } else {
+          const mergedRows = [...(byActRes.data || []), ...(bySessRes.data || [])];
+          mergedRows.forEach((row: { student_id?: string; status?: string; id?: string; santri_status?: string }) => {
             if (row.student_id) remoteRecordedStudentIds.add(row.student_id);
           });
         }
       } catch (err) {
+        remoteCheckFailed = true;
         console.warn('Gagal memeriksa absen terbaru di Supabase sebelum tutup sesi:', err);
       }
     }
 
     // Otomatis tandai santri aktif yang belum absen sebagai ALPA
+    // PENTING: Jika gagal mengecek data terbaru di Supabase, JANGAN buat auto-alpa agar santri yang sudah hadir tidak salah ditandai Alpa.
     const autoAlpaRecords: AttendanceRecord[] = [];
-    if (targetSession) {
+    if (targetSession && !remoteCheckFailed) {
       const activeSantri = profiles.filter((p) => p.role === 'santri' && p.is_active);
       const sessionDate = targetSession.operational_date?.substring(0, 10);
 
@@ -1952,16 +2067,29 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       tahfidz_status: tahfidzJuz ? (existing?.tahfidz_status || 'menunggu_validasi') : existing?.tahfidz_status,
     };
 
-    // Update local state
+    // Update local state (sekalian bersihkan placeholder att-alpa lama untuk kegiatan & tanggal ini jika ada)
+    const isAlpaPlaceholderForSameSlot = (r: AttendanceRecord) =>
+      r.student_id === currentUser.id &&
+      r.activity_id === activity.id &&
+      r.operational_date?.substring(0, 10) === todayStr &&
+      (r.id.startsWith('att-alpa-') ||
+        r.review_note?.includes('Otomatis Alpa') ||
+        (r.status === 'alpa' && r.santri_status === 'belum_absen'));
+
     if (existing) {
       setAttendanceRecords((prev) =>
-        prev.map((r) => (r.id === existing.id ? updatedOrNewRecord : r))
+        prev
+          .filter((r) => !isAlpaPlaceholderForSameSlot(r))
+          .map((r) => (r.id === existing.id ? updatedOrNewRecord : r))
       );
     } else {
-      setAttendanceRecords((prev) => [updatedOrNewRecord, ...prev]);
+      setAttendanceRecords((prev) => [
+        updatedOrNewRecord,
+        ...prev.filter((r) => !isAlpaPlaceholderForSameSlot(r)),
+      ]);
     }
 
-    // Send to Supabase Database if connected
+    // Send to Supabase Database if connected (WAJIB cek error agar tidak gagal diam-diam!)
     const supabase = getSupabase();
     if (supabase && isSupabaseConnected) {
       try {
@@ -1993,7 +2121,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           );
         }
 
-        await supabase.from('attendance_records').upsert({
+        const recordPayload = {
           id: targetRecordId,
           session_id: sessionId,
           activity_id: activity.id,
@@ -2028,9 +2156,48 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           tahfidz_class: resolvedTahfidzClass || existing?.tahfidz_class || null,
           tahfidz_ustadz_name: resolvedTahfidzUstadzName || existing?.tahfidz_ustadz_name || null,
           tahfidz_status: tahfidzJuz ? (existing?.tahfidz_status || 'menunggu_validasi') : (existing?.tahfidz_status || null),
-        });
+        };
+
+        let { error: upsertErr } = await supabase.from('attendance_records').upsert(recordPayload);
+        if (upsertErr) {
+          // Retry sekali lagi setelah jeda singkat jika sinyal sempat putus
+          await new Promise((r) => setTimeout(r, 700));
+          const retryRes = await supabase.from('attendance_records').upsert(recordPayload);
+          upsertErr = retryRes.error;
+        }
+
+        if (upsertErr) {
+          console.error('Gagal menyimpan attendance_records ke Supabase:', upsertErr);
+          // Rollback state lokal agar santri tahu absennya belum tersimpan di server
+          if (!existing) {
+            setAttendanceRecords((prev) => prev.filter((r) => r.id !== targetRecordId));
+          }
+          return {
+            success: false,
+            record: updatedOrNewRecord,
+            message: 'Gagal menyimpan absensi ke server (sinyal lemah/gangguan). Silakan tekan kirim ulang.',
+          };
+        }
+
+        // Bersihkan placeholder att-alpa lama di Supabase untuk santri & sesi ini jika sempat ada
+        await supabase
+          .from('attendance_records')
+          .delete()
+          .eq('student_id', currentUser.id)
+          .eq('activity_id', activity.id)
+          .eq('operational_date', todayStr)
+          .eq('status', 'alpa')
+          .eq('santri_status', 'belum_absen');
       } catch (err) {
         console.warn('Failed to insert attendance into Supabase:', err);
+        if (!existing) {
+          setAttendanceRecords((prev) => prev.filter((r) => r.id !== targetRecordId));
+        }
+        return {
+          success: false,
+          record: updatedOrNewRecord,
+          message: 'Koneksi ke server terputus saat menyimpan absensi. Silakan coba kirim ulang.',
+        };
       }
     }
 
@@ -4149,6 +4316,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         setCurrentUser,
         isAuthenticated,
         isLoadingAuth,
+        isSyncingData,
         isSupabaseConnected,
         supabaseStatusMessage,
         login,

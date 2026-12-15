@@ -58,11 +58,21 @@ export default function SantriAbsensiPage() {
     return determineActiveActivity(todayActivities, effectiveTime, attendanceSessions);
   }, [todayActivities, effectiveTime, attendanceSessions]);
 
+  // Pilih kegiatan default yang paling dekat dengan jam sekarang (bukan paksa Qiyamul Lail di index 0)
+  const nearestTodayActivity = useMemo(() => {
+    if (todayActivities.length === 0) return null;
+    const nowTimeStr = formatTime24(effectiveTime);
+    return (
+      todayActivities.find((a) => a.end_time >= nowTimeStr) ||
+      todayActivities[todayActivities.length - 1]
+    );
+  }, [todayActivities, effectiveTime]);
+
   // Selected Activity: jika ada sesi open, default ke sesi open pertama.
-  // Jika dalam mode izin dan tidak ada sesi open, fallback ke todayActivities[0].
+  // Jika dalam mode izin dan tidak ada sesi open, gunakan nearestTodayActivity (sekadar mount form izin).
   const [selectedActivity, setSelectedActivity] = useState<Activity | null>(() => {
     if (openActivities.length > 0) return openActivities[0].activity;
-    if (initialType === 'izin' && todayActivities.length > 0) return todayActivities[0];
+    if (initialType === 'izin' && nearestTodayActivity) return nearestTodayActivity;
     return null;
   });
 
@@ -74,13 +84,13 @@ export default function SantriAbsensiPage() {
         setSelectedActivity(openActivities[0].activity);
       }
     } else if (initialType === 'izin') {
-      if (!selectedActivity && todayActivities.length > 0) {
-        setSelectedActivity(todayActivities[0]);
+      if (!selectedActivity && nearestTodayActivity) {
+        setSelectedActivity(nearestTodayActivity);
       }
     } else {
       setSelectedActivity(null);
     }
-  }, [openActivities, initialType, todayActivities, selectedActivity]);
+  }, [openActivities, initialType, nearestTodayActivity, selectedActivity]);
 
   // Fallback instan agar wizard langsung render tanpa delay saat sesi dibuka
   const effectiveActivity = useMemo(() => {
@@ -90,11 +100,11 @@ export default function SantriAbsensiPage() {
     if (openActivities.length > 0) {
       return openActivities[0].activity;
     }
-    if (initialType === 'izin' && todayActivities.length > 0) {
-      return selectedActivity || todayActivities[0];
+    if (initialType === 'izin' && nearestTodayActivity) {
+      return selectedActivity || nearestTodayActivity;
     }
     return null;
-  }, [selectedActivity, openActivities, initialType, todayActivities]);
+  }, [selectedActivity, openActivities, initialType, nearestTodayActivity]);
 
   const hasOpenSessions = openActivities.length > 0;
 
@@ -195,35 +205,6 @@ export default function SantriAbsensiPage() {
               })}
             </div>
           </div>
-        ) : initialType === 'izin' && todayActivities.length > 0 ? (
-          /* Mode Pengajuan Izin saat tidak ada sesi open */
-          <div className="space-y-1.5">
-            <span className="text-[11px] text-stone-500 dark:text-stone-400 font-medium px-1">
-              Pilih Kegiatan untuk Pengajuan Izin:
-            </span>
-            <div className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto pb-1 scrollbar-none pt-0.5">
-              {todayActivities.map((act) => {
-                const isSelected = act.id === selectedActivity?.id;
-                return (
-                  <button
-                    key={act.id}
-                    type="button"
-                    onClick={() => setSelectedActivity(act)}
-                    className={`shrink-0 flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                      isSelected
-                        ? 'bg-amber-600 text-white shadow-sm ring-2 ring-amber-500/30'
-                        : 'bg-white dark:bg-stone-900 text-stone-600 dark:text-stone-300 border border-stone-200 dark:border-stone-800 hover:border-amber-300 hover:bg-stone-50'
-                    }`}
-                  >
-                    <span>{act.name}</span>
-                    <span className={`text-[10px] font-mono ${isSelected ? 'text-amber-100' : 'text-stone-400'}`}>
-                      {formatTimeRange(act.start_time, act.end_time).replace(' WIB', '')}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
         ) : null}
       </div>
 
@@ -257,7 +238,7 @@ export default function SantriAbsensiPage() {
               type="button"
               onClick={() => {
                 setInitialType('izin');
-                if (todayActivities.length > 0) setSelectedActivity(todayActivities[0]);
+                if (nearestTodayActivity) setSelectedActivity(nearestTodayActivity);
               }}
               className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold transition flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
             >
@@ -271,9 +252,10 @@ export default function SantriAbsensiPage() {
       {/* STATE 2: Attendance Wizard dengan key={effectiveActivity.id} agar bebas bug caching state */}
       {effectiveActivity && (hasOpenSessions || initialType === 'izin') && (
         <AttendanceWizard
-          key={effectiveActivity.id}
+          key={hasOpenSessions ? effectiveActivity.id : 'izin-mode'}
           activity={effectiveActivity}
           initialType={initialType}
+          hasActiveOpenSession={hasOpenSessions}
           onFinished={() => {}}
         />
       )}

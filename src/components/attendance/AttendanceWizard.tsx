@@ -45,12 +45,18 @@ const QUICK_PERMIT_REASONS = [
 interface AttendanceWizardProps {
   activity: Activity;
   initialType?: AttendanceType;
+  hasActiveOpenSession?: boolean;
   onFinished?: () => void;
 }
 
 type WizardStep = 1 | 2 | 3 | 4 | 5 | 6;
 
-export default function AttendanceWizard({ activity, initialType, onFinished }: AttendanceWizardProps) {
+export default function AttendanceWizard({
+  activity,
+  initialType,
+  hasActiveOpenSession = false,
+  onFinished,
+}: AttendanceWizardProps) {
   const {
     currentUser,
     activities,
@@ -78,25 +84,25 @@ export default function AttendanceWizard({ activity, initialType, onFinished }: 
   }, [activities, tomorrow]);
 
   // Multi-activity selection state for Izin: array of `${activityId}_${dateStr}`
+  // PENTING: Saat tidak ada sesi dibuka (mode Ajukan Izin langsung), mulai KOSONG agar tidak ada kegiatan
+  // (seperti Qiyamul Lail) yang tercentang otomatis tanpa disadari santri.
   const [selectedIzinKeys, setSelectedIzinKeys] = useState<string[]>(() => {
-    if (isActivityScheduledOnDate(activity, effectiveTime)) {
+    if (hasActiveOpenSession && isActivityScheduledOnDate(activity, effectiveTime)) {
       return [`${activity.id}_${todayStr}`];
     }
-    const firstToday = todayActivities[0];
-    return firstToday ? [`${firstToday.id}_${todayStr}`] : [];
+    return [];
   });
   const [izinDateTab, setIzinDateTab] = useState<'today' | 'tomorrow'>('today');
 
   const activeActivitiesForTab = izinDateTab === 'today' ? todayActivities : tomorrowActivities;
   const activeDateStrForTab = izinDateTab === 'today' ? todayStr : tomorrowStr;
 
-  // Synchronize when parent changes the selected activity (only if valid today)
+  // Sinkronkan hanya jika ada sesi aktif yang dibuka Musyrif (ganti, bukan menumpuk pilihan lama)
   React.useEffect(() => {
-    if (isActivityScheduledOnDate(activity, effectiveTime)) {
-      const key = `${activity.id}_${todayStr}`;
-      setSelectedIzinKeys((prev) => (prev.includes(key) ? prev : [key, ...prev]));
+    if (hasActiveOpenSession && isActivityScheduledOnDate(activity, effectiveTime)) {
+      setSelectedIzinKeys([`${activity.id}_${todayStr}`]);
     }
-  }, [activity.id, todayStr, effectiveTime]);
+  }, [activity.id, todayStr, hasActiveOpenSession]);
   // Cari rekam presensi mandiri santri hari ini (abaikan placeholder alpa otomatis agar santri bisa absen)
   const existingAttendance = attendanceRecords.find(
     (r) =>
@@ -571,24 +577,27 @@ export default function AttendanceWizard({ activity, initialType, onFinished }: 
                   {/* Quick Select Buttons */}
                   <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                     <span className="text-[10px] text-stone-500 font-semibold py-1">Pilih Cepat:</span>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedIzinKeys([`${activity.id}_${activeDateStrForTab}`])}
-                      className={`px-2.5 py-1 rounded-xl text-[10px] font-bold transition cursor-pointer active:scale-95 border ${
-                        selectedIzinKeys.length === 1 && selectedIzinKeys[0] === `${activity.id}_${activeDateStrForTab}`
-                          ? 'bg-amber-600 text-white border-amber-600 shadow-xs'
-                          : 'bg-white dark:bg-stone-800 text-stone-700 dark:text-stone-300 border-stone-200 dark:border-stone-700 hover:border-amber-400'
-                      }`}
-                    >
-                      Hanya {activity.name}
-                    </button>
+                    {hasActiveOpenSession && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedIzinKeys([`${activity.id}_${activeDateStrForTab}`])}
+                        className={`px-2.5 py-1 rounded-xl text-[10px] font-bold transition cursor-pointer active:scale-95 border ${
+                          selectedIzinKeys.length === 1 && selectedIzinKeys[0] === `${activity.id}_${activeDateStrForTab}`
+                            ? 'bg-amber-600 text-white border-amber-600 shadow-xs'
+                            : 'bg-white dark:bg-stone-800 text-stone-700 dark:text-stone-300 border-stone-200 dark:border-stone-700 hover:border-amber-400'
+                        }`}
+                      >
+                        Hanya {activity.name}
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => {
+                        const nowTimeStr = formatTime24(safeEffectiveTime);
                         const remaining = todayActivities
-                          .filter((a) => a.start_time >= activity.start_time)
+                          .filter((a) => a.end_time >= nowTimeStr)
                           .map((a) => `${a.id}_${todayStr}`);
-                        setSelectedIzinKeys(remaining.length > 0 ? remaining : [`${activity.id}_${todayStr}`]);
+                        setSelectedIzinKeys(remaining);
                       }}
                       className="px-2.5 py-1 rounded-xl text-[10px] font-bold bg-white dark:bg-stone-800 text-stone-700 dark:text-stone-300 border border-stone-200 dark:border-stone-700 hover:border-amber-400 transition cursor-pointer active:scale-95"
                     >
@@ -613,6 +622,15 @@ export default function AttendanceWizard({ activity, initialType, onFinished }: 
                     >
                       Hari Ini &amp; Besok ({todayActivities.length + tomorrowActivities.length})
                     </button>
+                    {selectedIzinKeys.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedIzinKeys([])}
+                        className="px-2.5 py-1 rounded-xl text-[10px] font-bold bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800/60 hover:bg-rose-100 transition cursor-pointer active:scale-95"
+                      >
+                        Reset Pilihan
+                      </button>
+                    )}
                   </div>
 
                   {/* Date Tabs (Hari Ini vs Besok) - Sebaris Bersampingan */}

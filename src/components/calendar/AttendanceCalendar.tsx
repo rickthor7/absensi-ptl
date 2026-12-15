@@ -18,6 +18,7 @@ import {
   isExcludedInitialDate,
   classifyAttendanceRecord,
   calculateStudentAttendanceSummary,
+  pickBestAttendanceRecord,
 } from '@/lib/scoring';
 import {
   ChevronLeft,
@@ -35,7 +36,7 @@ import {
 } from 'lucide-react';
 
 export default function AttendanceCalendar() {
-  const { currentUser, attendanceRecords, effectiveTime, activities, attendanceSessions } = useStore();
+  const { currentUser, attendanceRecords, effectiveTime, activities, attendanceSessions, isSyncingData } = useStore();
 
   const [currentYear, setCurrentYear] = useState(effectiveTime.getFullYear());
   const [currentMonth, setCurrentMonth] = useState(effectiveTime.getMonth()); // 0-indexed
@@ -138,7 +139,7 @@ export default function AttendanceCalendar() {
     const isToday = selectedDateStr === todayStr;
 
     return scheduled.map((act) => {
-      const rec = dayRecords.find((r) => r.activity_id === act.id);
+      const rec = pickBestAttendanceRecord(dayRecords.filter((r) => r.activity_id === act.id));
       const isPastSession =
         isPastDay ||
         (isToday && timeStringToMinutes(act.end_time) <= currentMinutesWib);
@@ -180,6 +181,12 @@ export default function AttendanceCalendar() {
 
   return (
     <div className="space-y-5">
+      {isSyncingData && (
+        <div className="rounded-2xl bg-emerald-50/80 dark:bg-emerald-950/30 border border-emerald-200/80 dark:border-emerald-800/60 px-3.5 py-2 text-xs font-semibold text-emerald-800 dark:text-emerald-300 flex items-center gap-2">
+          <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping shrink-0" />
+          <span>Sedang menyinkronkan data kehadiran lengkap dari server...</span>
+        </div>
+      )}
       {/* Month Navigation & Mode Switcher */}
       <div className="bg-white dark:bg-stone-900 p-4 sm:p-5 rounded-3xl border border-stone-200 dark:border-stone-800 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-center gap-3">
@@ -340,7 +347,7 @@ export default function AttendanceCalendar() {
                       const isActive = isActivitySessionActive(act.id, dateStr, attendanceRecords, attendanceSessions);
                       if (!isActive) return null;
 
-                      const rec = dayRecords.find((r) => r.activity_id === act.id);
+                      const rec = pickBestAttendanceRecord(dayRecords.filter((r) => r.activity_id === act.id));
                       const isStillOpen = isActivitySessionOpen(act.id, dateStr, attendanceSessions, effectiveTime);
 
                       if (rec) {

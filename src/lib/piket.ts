@@ -1,5 +1,5 @@
 import { Profile } from '@/types';
-import { getWibDateStr, getWibTimeParts } from '@/lib/schedule';
+import { getWibDateStr, getWibTimeParts, timeStringToMinutes } from '@/lib/schedule';
 
 /**
  * Patokan Senin Minggu ke-0 (siklus rolling kebersihan 3 mingguan).
@@ -282,46 +282,55 @@ export function getKebersihanForDate(dateStr: string): KebersihanAssignment[] {
 /**
  * Mengambil daftar tugas piket aktif untuk santri yang sedang login:
  * - Piket Kebersihan hari ini (muncul mulai Subuh 04:00 WIB sampai selesai dikonfirmasi)
- * - Piket Ubudiyah hari ini
- * - Piket Ubudiyah Subuh BESOK (muncul mulai jam 22:00 WIB malam sebelumnya, H-5 jam)
+ * - Piket Ubudiyah hari ini (muncul H-5 jam sebelum jadwalnya: Maghrib mulai 12:45, Isya mulai 14:00, Subuh sejak malam H-1)
+ * - Piket Ubudiyah Subuh BESOK (muncul mulai jam 22:00 WIB malam sebelumnya)
  */
 export function getStudentActivePiketTasks(profile: Profile, now: Date): ActivePiketTask[] {
   const todayStr = getWibDateStr(now);
   const wibTime = getWibTimeParts(now);
+  const nowMinutes = wibTime.hours * 60 + wibTime.minutes;
   const tasks: ActivePiketTask[] = [];
 
-  // 1. Piket Kebersihan Hari Ini
-  const kebersihanToday = getKebersihanForDate(todayStr);
-  for (const item of kebersihanToday) {
-    if (item.nicknames.some((n) => matchesStudentNickname(n, profile))) {
-      const partners = item.nicknames.filter((n) => !matchesStudentNickname(n, profile));
-      tasks.push({
-        taskKey: `kebersihan-${todayStr}-${item.bagian}`,
-        dateStr: todayStr,
-        category: 'kebersihan',
-        bagian: item.bagian,
-        label: `Piket Kebersihan: ${item.bagian}`,
-        timeInfo: item.isFixed
-          ? 'Tugas Tetap • Mulai Subuh (04:00 WIB)'
-          : 'Jadwal Rolling Mingguan • Mulai Subuh (04:00 WIB)',
-        partners,
-      });
+  // 1. Piket Kebersihan Hari Ini (muncul mulai jam 04:00 WIB)
+  if (nowMinutes >= 4 * 60) {
+    const kebersihanToday = getKebersihanForDate(todayStr);
+    for (const item of kebersihanToday) {
+      if (item.nicknames.some((n) => matchesStudentNickname(n, profile))) {
+        const partners = item.nicknames.filter((n) => !matchesStudentNickname(n, profile));
+        tasks.push({
+          taskKey: `kebersihan-${todayStr}-${item.bagian}`,
+          dateStr: todayStr,
+          category: 'kebersihan',
+          bagian: item.bagian,
+          label: `Piket Kebersihan: ${item.bagian}`,
+          timeInfo: item.isFixed
+            ? 'Tugas Tetap • Mulai Subuh (04:00 WIB)'
+            : 'Jadwal Rolling Mingguan • Mulai Subuh (04:00 WIB)',
+          partners,
+        });
+      }
     }
   }
 
-  // 2. Piket Ubudiyah Hari Ini
+  // 2. Piket Ubudiyah Hari Ini (H-5 jam sebelum jadwalnya, bukan sejak pagi)
+  // - Subuh (04:15): sudah aktif sejak 22:00 malam H-1 -> tetap aktif dari 00:00 hari H
+  // - Maghrib (17:45): aktif mulai 12:45 WIB (H-5 jam)
+  // - Isya (19:00): aktif mulai 14:00 WIB (H-5 jam)
   const ubudiyahToday = getUbudiyahForDate(todayStr);
   for (const item of ubudiyahToday) {
-    if (matchesStudentNickname(item.nickname, profile)) {
-      tasks.push({
-        taskKey: `ubudiyah-${todayStr}-${item.bagian}`,
-        dateStr: todayStr,
-        category: 'ubudiyah',
-        bagian: item.bagian,
-        label: `Piket Ubudiyah: ${item.bagian}`,
-        timeInfo: `Jadwal Hari Ini • Pukul ${item.scheduleTime} WIB`,
-      });
-    }
+    if (!matchesStudentNickname(item.nickname, profile)) continue;
+    const scheduleMinutes = timeStringToMinutes(item.scheduleTime);
+    const startMinutes = item.slot === 'subuh' ? 0 : Math.max(0, scheduleMinutes - 300);
+    if (nowMinutes < startMinutes) continue;
+
+    tasks.push({
+      taskKey: `ubudiyah-${todayStr}-${item.bagian}`,
+      dateStr: todayStr,
+      category: 'ubudiyah',
+      bagian: item.bagian,
+      label: `Piket Ubudiyah: ${item.bagian}`,
+      timeInfo: `Jadwal Hari Ini • Pukul ${item.scheduleTime} WIB`,
+    });
   }
 
   // 3. Pengingat Malam (mulai 22:00 WIB) untuk Piket Ubudiyah Subuh BESOK

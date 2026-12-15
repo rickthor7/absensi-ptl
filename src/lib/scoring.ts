@@ -75,6 +75,40 @@ export function isExcludedInitialDate(dateStr?: string | null): boolean {
   return EXCLUDED_INITIAL_DATES.has(dateStr.substring(0, 10));
 }
 
+export function isAutoAlpaPlaceholder(rec: AttendanceRecord): boolean {
+  return (
+    rec.id.startsWith('att-alpa-') ||
+    Boolean(rec.review_note?.includes('Otomatis Alpa')) ||
+    (rec.status === 'alpa' && rec.santri_status === 'belum_absen')
+  );
+}
+
+/**
+ * Memilih 1 record terbaik jika terdapat lebih dari 1 record pada (santri, kegiatan, tanggal) yang sama.
+ * Menjamin record Hadir / Izin / koreksi manual Musyrif tidak pernah kalah oleh placeholder 'Otomatis Alpa'.
+ */
+export function pickBestAttendanceRecord(matches: AttendanceRecord[]): AttendanceRecord | undefined {
+  if (!matches || matches.length === 0) return undefined;
+  if (matches.length === 1) return matches[0];
+
+  const rank = (r: AttendanceRecord): number => {
+    if (isAutoAlpaPlaceholder(r)) return 0;
+    const cat = classifyAttendanceRecord(r);
+    if (r.musyrif_status) {
+      return cat === 'hadir' ? 5 : cat === 'izin' ? 4 : 3;
+    }
+    if (cat === 'hadir') return 4;
+    if (cat === 'izin') return 3;
+    return 1;
+  };
+
+  return [...matches].sort((a, b) => {
+    const diff = rank(b) - rank(a);
+    if (diff !== 0) return diff;
+    return new Date(b.submitted_at).getTime() - new Date(a.submitted_at).getTime();
+  })[0];
+}
+
 /**
  * Klasifikasi konsisten untuk setiap record presensi: 'hadir' | 'izin' | 'alpa'.
  * Memprioritaskan status eksplisit ('izin_disetujui' / 'izin_diajukan' / 'alpa' / 'izin_ditolak')
@@ -254,10 +288,11 @@ export function calculateStudentAttendanceSummary({
   let alpaCount = 0;
 
   for (const session of activeSessions) {
-    const rec = studentRecords.find((r) => {
+    const matchingRecs = studentRecords.filter((r) => {
       const rDate = r.operational_date?.substring(0, 10) || getWibDateStr(r.submitted_at);
       return rDate === session.dateStr && r.activity_id === session.activity.id;
     });
+    const rec = pickBestAttendanceRecord(matchingRecs);
 
     if (rec) {
       const cat = classifyAttendanceRecord(rec);
@@ -427,16 +462,17 @@ export function calculateMonthlyScores(
         };
       }
 
-      // Cari apakah santri memiliki record presensi pada sesi ini
-      const rec = studentRecords.find(
+      // Cari apakah santri memiliki record presensi pada sesi ini (prioritaskan Hadir/Izin di atas auto-alpa)
+      const matchingRecs = studentRecords.filter(
         (r) =>
           r.activity_id === actId &&
           (r.operational_date?.substring(0, 10) === session.dateStr ||
            r.session_id?.includes(session.dateStr))
       );
+      const rec = pickBestAttendanceRecord(matchingRecs);
 
       if (rec) {
-        matchedRecordIds.add(rec.id);
+        matchingRecs.forEach((mr) => matchedRecordIds.add(mr.id));
         const cat = classifyAttendanceRecord(rec);
 
         if (cat === 'hadir') {
